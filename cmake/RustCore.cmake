@@ -37,5 +37,5 @@ add_dependencies(McBopomofoCoreRs McBopomofoCoreRsBuild)
 set_target_properties(McBopomofoCoreRs PROPERTIES
     IMPORTED_LOCATION ${RUST_CORE_LIBRARY}
     # System libraries required by the Rust standard library.
-    INTERFACE_LINK_LIBRARIES "kernel32;ntdll;userenv;ws2_32;dbghelp"
+    INTERFACE_LINK_LIBRARIES "kernel32;ntdll;userenv;ws2_32;dbghelp;synchronization"
 )
