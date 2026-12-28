@@ -73,3 +73,22 @@ TEST(ShiftKeyStateTest, ActualReleaseThenPreservedReleaseTogglesOnce) {
   EXPECT_TRUE(state.keyUp(true, false, true));
   EXPECT_FALSE(state.keyUp(true, false, true));
 }
+
+TEST(ShiftKeyStateTest, PreviousKeyReleaseDoesNotCancelShiftTap) {
+  ShiftKeyState state;
+  ASSERT_FALSE(state.keyDown(false, false, true));
+  ASSERT_TRUE(state.keyDown(true, false, true));
+  EXPECT_FALSE(state.testKeyUp(false, false, true));
+  EXPECT_FALSE(state.keyUp(false, false, true));
+  EXPECT_TRUE(state.testKeyUp(true, false, true));
+  EXPECT_TRUE(state.keyUp(true, false, true));
+  EXPECT_FALSE(state.keyUp(true, false, true));
+}
+
+TEST(ShiftKeyStateTest, ShiftCombinationStillCancelsAfterKeyRelease) {
+  ShiftKeyState state;
+  ASSERT_TRUE(state.keyDown(true, false, true));
+  EXPECT_FALSE(state.keyDown(false, false, true));
+  EXPECT_FALSE(state.keyUp(false, false, true));
+  EXPECT_FALSE(state.keyUp(true, false, true));
+}

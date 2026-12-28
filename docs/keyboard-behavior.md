@@ -61,8 +61,8 @@ existing candidate selection behavior.
 
 With `ShiftToggleOpenClose` enabled, a standalone Shift press and release is
 claimed consistently by both the TSF test callbacks and the actual callbacks,
-including while the input method is closed. Shift combined with another key
-cancels the pending toggle. Focus changes also cancel it. The setting is cached
+including while the input method is closed. Pressing another key while Shift is
+held cancels the pending toggle; releasing a key pressed before Shift does not. Focus changes also cancel it. The setting is cached
 for up to one second to avoid querying the server on every callback.
 
 With no composition or candidates, Space is passed through at the TSF test

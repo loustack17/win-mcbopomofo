@@ -21,7 +21,12 @@ class ShiftKeyState {
   }
 
   bool keyUp(bool shiftKey, bool otherModifier, bool enabled) {
-    bool toggle = shiftKey && !otherModifier && enabled && pending_;
+    // Hosts report releases of keys pressed before Shift. Only another key press
+    // makes this a Shift combination.
+    if (!shiftKey) {
+      return false;
+    }
+    bool toggle = !otherModifier && enabled && pending_;
     pending_ = false;
     return toggle;
   }
