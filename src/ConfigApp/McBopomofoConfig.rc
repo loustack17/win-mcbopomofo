@@ -73,6 +73,7 @@ BEGIN
     IDS_SHIFT_TOGGLE        "Shift"
     IDS_SHIFT_TOGGLE_OPEN_CLOSE "使用 Shift 切換中英文"
     IDS_ERROR_BEEP          "錯誤時發出嗶聲"
+    IDS_CANDIDATE_USAGE     "依使用頻率排列候選字"
     IDS_MANUAL_LINK         "小麥注音使用手冊"
     IDS_PROJECT_HOMEPAGE    "專案首頁"
     IDS_MODE_MCBOPOMOFO_AUTO "小麥注音（自動選字）"
@@ -147,13 +148,13 @@ END
 // Dialog
 //
 
-IDD_CONFIG_DIALOG DIALOGEX 0, 0, 280, 342
+IDD_CONFIG_DIALOG DIALOGEX 0, 0, 280, 356
 STYLE DS_SETFONT | WS_MINIMIZEBOX | WS_CAPTION | WS_VSCROLL | WS_SYSMENU | WS_THICKFRAME
 EXSTYLE WS_EX_CONTROLPARENT
 CAPTION "Win-McBopomofo Configuration"
 FONT 9, "Segoe UI", 0, 0, 0x1
 BEGIN
-    PUSHBUTTON      "Reload",IDC_RELOAD_BUTTON,89,314,46,12
+    PUSHBUTTON      "Reload",IDC_RELOAD_BUTTON,89,328,46,12
     LTEXT           "Input Mode",IDC_INPUT_MODE_LABEL,9,12,62,10
     COMBOBOX        IDC_INPUT_MODE_COMBO,91,10,161,40,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT           "Keyboard Layout",IDC_KEYBOARD_LAYOUT_LABEL,9,28,62,10
@@ -196,10 +197,12 @@ BEGIN
     LTEXT           "Punctuation",IDC_CANDIDATES_PUNCTUATION_LABEL,9,258,62,10
     CONTROL         "Choose punctuation on repeated key",IDC_REPEATED_PUNCTUATION_CHECK,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,91,256,138,10
-    LTEXT           "Error",IDC_ERROR_BEEP_LABEL,9,272,62,10
-    CONTROL         "Beep on error",IDC_ERROR_BEEP_CHECK,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,91,270,80,10
-    LTEXT           "McBopomofo User Manual",IDC_MANUAL_LINK,91,285,110,10,SS_NOTIFY | NOT WS_GROUP
-    LTEXT           "Project Homepage",IDC_PROJECT_HOMEPAGE_LINK,91,296,90,10,SS_NOTIFY | NOT WS_GROUP
+    CONTROL         "Sort candidates by usage",IDC_CANDIDATE_USAGE_CHECK,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,91,270,138,10
+    LTEXT           "Error",IDC_ERROR_BEEP_LABEL,9,286,62,10
+    CONTROL         "Beep on error",IDC_ERROR_BEEP_CHECK,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,91,284,80,10
+    LTEXT           "McBopomofo User Manual",IDC_MANUAL_LINK,91,299,110,10,SS_NOTIFY | NOT WS_GROUP
+    LTEXT           "Project Homepage",IDC_PROJECT_HOMEPAGE_LINK,91,310,90,10,SS_NOTIFY | NOT WS_GROUP
 END
 
 
@@ -319,6 +322,7 @@ BEGIN
     IDS_SHIFT_TOGGLE        "Shift"
     IDS_SHIFT_TOGGLE_OPEN_CLOSE "Use Shift to switch Chinese / English"
     IDS_ERROR_BEEP          "Beep on error"
+    IDS_CANDIDATE_USAGE     "Sort candidates by usage"
     IDS_MANUAL_LINK         "McBopomofo User Manual"
     IDS_PROJECT_HOMEPAGE    "Project Homepage"
     IDS_MODE_MCBOPOMOFO_AUTO "McBopomofo (Auto-select)"

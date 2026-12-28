@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.10
+
+- Sort candidates of the same length by how often they are explicitly selected, starting from the second selection. Counts persist in `candidate-usage.txt` under the user data directory.
+- Add a setting to turn usage sorting off, which also stops recording. It is on by default.
+
 ## 1.0.0-beta.9
 
 - Merge upstream `ce233d6`: updated phrase data (`data.txt`, `data-plain-bpmf.txt`, `associated-phrases-v2.txt`) and the number-row passthrough guard from `7f7ae3a`.

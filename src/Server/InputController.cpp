@@ -1018,6 +1018,10 @@ void InputController::setRepeatedPunctuationToSelectCandidateEnabled(
   keyHandler_->setRepeatedPunctuationToSelectCandidateEnabled(enabled);
 }
 
+void InputController::setCandidateUsageOrderEnabled(bool enabled) {
+  keyHandler_->setCandidateUsageOrderEnabled(enabled);
+}
+
 void InputController::setChooseCandidateUsingSpace(bool enabled) {
   keyHandler_->setChooseCandidateUsingSpace(enabled);
 }

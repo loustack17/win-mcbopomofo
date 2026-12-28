@@ -113,6 +113,13 @@ class Settings {
     repeatedPunctuationToSelectCandidateEnabled_ = v;
   }
 
+  bool candidateUsageOrderEnabled() const {
+    return candidateUsageOrderEnabled_;
+  }
+  void setCandidateUsageOrderEnabled(bool v) {
+    candidateUsageOrderEnabled_ = v;
+  }
+
   bool chooseCandidateUsingSpace() const { return chooseCandidateUsingSpace_; }
   void setChooseCandidateUsingSpace(bool v) { chooseCandidateUsingSpace_ = v; }
 
@@ -166,6 +173,7 @@ class Settings {
   bool chineseConversionEnabled_ = false;
   bool bopomofoFontAnnotationSupportEnabled_ = false;
   bool repeatedPunctuationToSelectCandidateEnabled_ = false;
+  bool candidateUsageOrderEnabled_ = true;
   bool chooseCandidateUsingSpace_ = true;
   std::string candidateKeys_ = "123456789";
   int candidateKeysCount_ = 9;

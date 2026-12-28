@@ -70,6 +70,7 @@ class InputController {
   void setHalfWidthPunctuationEnabled(bool enabled);
   void setBopomofoFontAnnotationSupportEnabled(bool enabled);
   void setRepeatedPunctuationToSelectCandidateEnabled(bool enabled);
+  void setCandidateUsageOrderEnabled(bool enabled);
   void setChooseCandidateUsingSpace(bool enabled);
   void setCandidateKeys(const std::string& keys);
   void setCandidateKeysCount(int count);

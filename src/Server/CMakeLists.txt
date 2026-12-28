@@ -18,6 +18,7 @@ add_library(McBopomofoEngine STATIC
     ${ENGINE_DIR}/UTF8Helper.cpp
     ${ENGINE_DIR}/gramambular2/reading_grid.cpp
     ${ENGINE_DIR}/Mandarin/Mandarin.cpp
+    ${SERVER_DIR}/CandidateUsage.cpp
     ${SERVER_DIR}/InputState.cpp
     ${SERVER_DIR}/KeyHandler.cpp
     ${SERVER_DIR}/Log.cpp

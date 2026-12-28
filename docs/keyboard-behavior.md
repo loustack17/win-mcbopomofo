@@ -57,6 +57,21 @@ punctuation selection retains the original composition behavior so alternatives
 can still be selected. Plain Bopomofo mode and the punctuation menu retain their
 existing candidate selection behavior.
 
+## Candidate Usage Order
+
+With `CandidateUsageOrderEnabled` on (the default), candidates picked from the
+candidate window at least twice move ahead of less used candidates of the same
+length. Longer phrases still come first, and equally used candidates keep the
+dictionary order. Tab follows the same order, but cycling with Tab is not
+counted. Automatic conversion, associated phrases, and Plain Bopomofo mode are
+unchanged.
+
+Counts are stored locally as plain text in
+`%APPDATA%\WinMcBopomofo\candidate-usage.txt`, one `count<TAB>reading<TAB>value`
+record per line. Delete the file to start over; the counts in memory are
+discarded at the next selection. Turning the setting off stops both sorting and
+recording.
+
 ## TSF Key Routing and Diagnostics
 
 With `ShiftToggleOpenClose` enabled, a standalone Shift press and release is

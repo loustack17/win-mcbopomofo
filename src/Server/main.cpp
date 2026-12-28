@@ -812,6 +812,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       lm, variantAnnotator, loader,
       std::unique_ptr<LocalizedStrings>(new WinLocalizedStrings())));
 
+  if (!loader->userDataPath().empty()) {
+    keyHandler->setCandidateUsagePath(
+        std::filesystem::path(Utf8ToUtf16(loader->userDataPath())) /
+        "candidate-usage.txt");
+  }
+
   std::string dictionaryServiceJsonPath =
       (exeDir / "data" / "dictionary_service.json").string();
   LogDataFileStatus("Dictionary service file", dictionaryServiceJsonPath);

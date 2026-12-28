@@ -607,6 +607,13 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
   return false;
 }
 
+// Dynamic candidates such as date macros keep the same raw value while their
+// displayed value changes. Rewritten user phrases have no raw value.
+template <typename Candidate>
+static const std::string& UsageValue(const Candidate& candidate) {
+  return candidate.rawValue.empty() ? candidate.value : candidate.rawValue;
+}
+
 void KeyHandler::candidateSelected(
     const InputStates::ChoosingCandidate::Candidate& candidate,
     size_t originalCursor, StateCallback stateCallback) {
@@ -629,6 +636,9 @@ void KeyHandler::candidateSelected(
   }
 
   pinNode(originalCursor, candidate);
+  if (candidateUsageOrderEnabled_) {
+    candidateUsage_.record(candidate.reading, UsageValue(candidate));
+  }
   auto inputting = buildInputtingState();
   auto copy = std::make_unique<InputStates::Inputting>(*inputting);
   stateCallback(std::move(inputting));
@@ -857,6 +867,14 @@ void KeyHandler::setHalfWidthPunctuationEnabled(bool enabled) {
 void KeyHandler::setOnAddNewPhrase(
     std::function<void(const std::string&)> onAddNewPhrase) {
   onAddNewPhrase_ = std::move(onAddNewPhrase);
+}
+
+void KeyHandler::setCandidateUsageOrderEnabled(bool enabled) {
+  candidateUsageOrderEnabled_ = enabled;
+}
+
+void KeyHandler::setCandidateUsagePath(const std::filesystem::path& path) {
+  candidateUsage_.setPath(path);
 }
 
 void KeyHandler::setRepeatedPunctuationToSelectCandidateEnabled(bool enabled) {
@@ -1642,8 +1660,32 @@ KeyHandler::buildChoosingCandidateState(InputStates::NotEmpty* nonEmptyState,
                                         size_t originalCursor) {
   auto candidates = grid_.candidatesAt(actualCandidateCursorIndex());
   std::vector<InputStates::ChoosingCandidate::Candidate> stateCandidates;
+
+  struct Ranked {
+    const Formosa::Gramambular2::ReadingGrid::Candidate* candidate;
+    size_t length;
+    size_t weight;
+  };
+  std::vector<Ranked> ranked;
+  const bool useUsage = candidateUsageOrderEnabled_ &&
+                        inputMode_ == McBopomofo::InputMode::McBopomofo;
   for (const auto& c : candidates) {
-    stateCandidates.emplace_back(c.reading, c.value, c.rawValue);
+    ranked.push_back(
+        {&c, AssociatedPhrasesV2::SplitReadings(c.reading).size(),
+         useUsage ? candidateUsage_.weight(c.reading, UsageValue(c)) : 0});
+  }
+  if (useUsage) {
+    // Candidates are already sorted by length. Keep that, and keep the
+    // dictionary order among equally used candidates.
+    std::stable_sort(ranked.begin(), ranked.end(),
+                     [](const Ranked& a, const Ranked& b) {
+                       return a.length != b.length ? a.length > b.length
+                                                   : a.weight > b.weight;
+                     });
+  }
+  for (const auto& r : ranked) {
+    stateCandidates.emplace_back(r.candidate->reading, r.candidate->value,
+                                 r.candidate->rawValue);
   }
 
   return std::make_unique<InputStates::ChoosingCandidate>(

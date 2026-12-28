@@ -85,6 +85,12 @@ target_link_libraries(BugReproTest PRIVATE
 )
 add_test(NAME BugReproTest COMMAND BugReproTest)
 
+add_executable(CandidateUsageTest tests/CandidateUsageTest.cpp)
+target_include_directories(CandidateUsageTest PRIVATE
+    ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
+target_link_libraries(CandidateUsageTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
+add_test(NAME CandidateUsageTest COMMAND CandidateUsageTest)
+
 add_executable(IpcTest tests/IpcTest.cpp)
 target_include_directories(IpcTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
 target_link_libraries(IpcTest PRIVATE Common gtest_main)

@@ -191,6 +191,7 @@ HWND hEscClearCheck = nullptr;
 HWND hShiftEnterCheck = nullptr;
 HWND hCtrlEnterCombo = nullptr;
 HWND hRepeatedPunctuationCheck = nullptr;
+HWND hCandidateUsageCheck = nullptr;
 HWND hChooseSpaceCheck = nullptr;
 HWND hSelectionActionCombo = nullptr;
 HWND hCandidateFontSizeCombo = nullptr;
@@ -222,7 +223,7 @@ bool IsCheckButton(HWND hwnd) {
   return hwnd == hChooseSpaceCheck || hwnd == hMoveCursorCheck ||
          hwnd == hShiftToggleCheck || hwnd == hShiftEnterCheck ||
          hwnd == hEscClearCheck || hwnd == hRepeatedPunctuationCheck ||
-         hwnd == hErrorBeepCheck;
+         hwnd == hCandidateUsageCheck || hwnd == hErrorBeepCheck;
 }
 
 void CenterWindow(HWND hwnd) {
@@ -749,6 +750,7 @@ void UpdateUI() {
   SetChecked(hShiftToggleCheck, settings.shiftToggleOpenClose());
   SetChecked(hRepeatedPunctuationCheck,
              settings.repeatedPunctuationToSelectCandidateEnabled());
+  SetChecked(hCandidateUsageCheck, settings.candidateUsageOrderEnabled());
   SetChecked(hChooseSpaceCheck, settings.chooseCandidateUsingSpace());
   SetChecked(hErrorBeepCheck, settings.beepOnError());
 }
@@ -792,6 +794,7 @@ void SaveAndNotify() {
 
   settings.setRepeatedPunctuationToSelectCandidateEnabled(
       IsChecked(hRepeatedPunctuationCheck));
+  settings.setCandidateUsageOrderEnabled(IsChecked(hCandidateUsageCheck));
   settings.setChooseCandidateUsingSpace(IsChecked(hChooseSpaceCheck));
   settings.setBeepOnError(IsChecked(hErrorBeepCheck));
 
@@ -841,6 +844,7 @@ void LocalizeControls(HWND hwnd) {
   set(IDC_CTRL_ENTER_LABEL, IDS_CTRL_ENTER);
   set(IDC_CANDIDATES_PUNCTUATION_LABEL, IDS_CANDIDATES_PUNCTUATION);
   set(IDC_REPEATED_PUNCTUATION_CHECK, IDS_REPEATED_PUNCTUATION);
+  set(IDC_CANDIDATE_USAGE_CHECK, IDS_CANDIDATE_USAGE);
   set(IDC_ERROR_BEEP_LABEL, IDS_ERROR_BEEP);
   set(IDC_ERROR_BEEP_CHECK, IDS_ERROR_BEEP);
   set(IDC_MANUAL_LINK, IDS_MANUAL_LINK);
@@ -933,6 +937,7 @@ void BindControls(HWND hwnd) {
   g_ComboBoxes.push_back(hCtrlEnterCombo);
   TrackTextControl(BindControl(hwnd, IDC_CANDIDATES_PUNCTUATION_LABEL));
   hRepeatedPunctuationCheck = BindControl(hwnd, IDC_REPEATED_PUNCTUATION_CHECK);
+  hCandidateUsageCheck = BindControl(hwnd, IDC_CANDIDATE_USAGE_CHECK);
   TrackTextControl(BindControl(hwnd, IDC_ERROR_BEEP_LABEL));
   hErrorBeepCheck = BindControl(hwnd, IDC_ERROR_BEEP_CHECK);
   hManualLink = TrackTextControl(BindControl(hwnd, IDC_MANUAL_LINK, hLinkFont));
@@ -945,7 +950,7 @@ void BindControls(HWND hwnd) {
        {hChooseSpaceCheck, hSelectBeforeRadio, hSelectAfterRadio,
         hMoveCursorCheck, hVerticalRadio, hHorizontalRadio, hShiftToggleCheck,
         hUppercaseRadio, hLowercaseRadio, hShiftEnterCheck, hEscClearCheck,
-        hRepeatedPunctuationCheck, hErrorBeepCheck}) {
+        hRepeatedPunctuationCheck, hCandidateUsageCheck, hErrorBeepCheck}) {
     if (control != nullptr) {
       LONG_PTR style = GetWindowLongPtrW(control, GWL_STYLE);
       SetWindowLongPtrW(control, GWL_STYLE,
@@ -973,6 +978,7 @@ void BindControls(HWND hwnd) {
                        hEscClearCheck,
                        hCtrlEnterCombo,
                        hRepeatedPunctuationCheck,
+                       hCandidateUsageCheck,
                        hErrorBeepCheck}) {
     if (control != nullptr) {
       SetWindowTheme(control, g_DarkMode ? L"DarkMode_Explorer" : L"Explorer",

@@ -106,6 +106,8 @@ void Settings::load() {
       readBool_(L"General", L"BopomofoFontAnnotationSupportEnabled", false);
   repeatedPunctuationToSelectCandidateEnabled_ = readBool_(
       L"General", L"RepeatedPunctuationToSelectCandidateEnabled", false);
+  candidateUsageOrderEnabled_ =
+      readBool_(L"General", L"CandidateUsageOrderEnabled", true);
   chooseCandidateUsingSpace_ =
       readBool_(L"General", L"ChooseCandidateUsingSpace", true);
   candidateKeys_ =
@@ -160,6 +162,8 @@ void Settings::save() {
              bopomofoFontAnnotationSupportEnabled_);
   writeBool_(L"General", L"RepeatedPunctuationToSelectCandidateEnabled",
              repeatedPunctuationToSelectCandidateEnabled_);
+  writeBool_(L"General", L"CandidateUsageOrderEnabled",
+             candidateUsageOrderEnabled_);
   writeBool_(L"General", L"ChooseCandidateUsingSpace",
              chooseCandidateUsingSpace_);
   writeString_(L"General", L"CandidateKeys", Utf8ToUtf16(candidateKeys_));
@@ -206,6 +210,7 @@ void Settings::applyTo(InputController& controller) {
       bopomofoFontAnnotationSupportEnabled_);
   controller.setRepeatedPunctuationToSelectCandidateEnabled(
       repeatedPunctuationToSelectCandidateEnabled_);
+  controller.setCandidateUsageOrderEnabled(candidateUsageOrderEnabled_);
   controller.setChooseCandidateUsingSpace(chooseCandidateUsingSpace_);
   controller.setCandidateKeys(candidateKeys_);
   controller.setCandidateKeysCount(candidateKeysCount_);

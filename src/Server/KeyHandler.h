@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "CandidateUsage.h"
 #include "DictionaryService.h"
 #include "InputMode.h"
 #include "InputState.h"
@@ -156,6 +157,8 @@ class KeyHandler {
       std::function<void(const std::string&)> onAddNewPhrase);
   void setRepeatedPunctuationToSelectCandidateEnabled(bool enabled);
   void setChooseCandidateUsingSpace(bool enabled);
+  void setCandidateUsageOrderEnabled(bool enabled);
+  void setCandidateUsagePath(const std::filesystem::path& path);
   void setBopomofoFontAnnotationSupportEnabled(bool enabled);
   bool bopomofoFontAnnotationSupportEnabled() const {
     return bopomofoFontAnnotationSupportEnabled_;
@@ -245,6 +248,7 @@ class KeyHandler {
   std::unique_ptr<LocalizedStrings> localizedStrings_;
 
   UserOverrideModel userOverrideModel_;
+  CandidateUsage candidateUsage_;
   Formosa::Mandarin::BopomofoReadingBuffer reading_;
   Formosa::Gramambular2::ReadingGrid::WalkResult latestWalk_;
   DictionaryServices dictionaryServices_;
@@ -259,6 +263,7 @@ class KeyHandler {
   bool halfWidthPunctuationEnabled_ = false;
   bool repeatedPunctuationToSelectCandidateEnabled_ = false;
   bool chooseCandidateUsingSpace_ = true;
+  bool candidateUsageOrderEnabled_ = false;
   bool bopomofoFontAnnotationSupportEnabled_ = false;
   bool chineseConversionEnabled_ = false;
   KeyHandlerCtrlEnter ctrlEnterKey_ = KeyHandlerCtrlEnter::Disabled;
