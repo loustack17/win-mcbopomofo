@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.11
+
+- Start the incremental Rust migration: candidate usage counting now runs in the `rust/` crate, with unchanged behavior and file format.
+- Build and test the Rust crate for x64, x86, and ARM64 as part of the CMake build and CI.
+
 ## 1.0.0-beta.10
 
 - Sort candidates of the same length by how often they are explicitly selected, starting from the second selection. Counts persist in `candidate-usage.txt` under the user data directory.

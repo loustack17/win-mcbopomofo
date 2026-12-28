@@ -20,27 +20,20 @@
 // WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // OTHER DEALINGS IN THE SOFTWARE.
-
 #ifndef SRC_CANDIDATEUSAGE_H_
 #define SRC_CANDIDATEUSAGE_H_
 
 #include <cstddef>
 #include <filesystem>
-#include <map>
+#include <memory>
 #include <string>
-#include <utility>
 
 namespace McBopomofo {
 
-// Counts how often the user explicitly picks each candidate, so that candidate
-// lists can favor frequently used ones. Counts are kept in memory and, when a
-// path is set, saved to a UTF-8 file with one "count<TAB>reading<TAB>value"
-// record per line.
+// C++ interface to the Rust implementation in rust/src/candidate_usage.rs.
 class CandidateUsage {
  public:
-  // Fewer selections than this do not affect the order, so that an occasional
-  // choice does not move candidates around.
-  static constexpr size_t kMinimumCount = 2;
+  CandidateUsage();
 
   // Sets the file and loads the existing counts from it.
   void setPath(const std::filesystem::path& path);
@@ -48,18 +41,15 @@ class CandidateUsage {
   // Deleting the file while running clears the counts at the next record().
   void record(const std::string& reading, const std::string& value);
 
-  // Returns 0 if the candidate has not been selected at least kMinimumCount
-  // times.
+  // Returns 0 for candidates selected too rarely to affect the order.
   [[nodiscard]] size_t weight(const std::string& reading,
                               const std::string& value) const;
 
  private:
-  void load();
-  bool save() const;
-
-  std::filesystem::path path_;
-  bool fileExpected_ = false;
-  std::map<std::pair<std::string, std::string>, size_t> counts_;
+  struct Deleter {
+    void operator()(void* usage) const;
+  };
+  std::unique_ptr<void, Deleter> usage_;
 };
 
 }  // namespace McBopomofo

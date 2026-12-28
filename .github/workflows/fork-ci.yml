@@ -28,6 +28,21 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Install Rust targets
+        run: |
+          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          rustc --version
+
+      - name: Check Rust code
+        working-directory: rust
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo clippy --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo test --locked
+
       - name: Configure CMake
         run: cmake -B build -S . -A x64
 

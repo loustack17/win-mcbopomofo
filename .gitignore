@@ -5,6 +5,7 @@ lib/
 obj/
 out/
 dist/
+rust/target/
 
 # Other temporary files
 *.tmp

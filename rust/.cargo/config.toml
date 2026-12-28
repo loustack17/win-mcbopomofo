@@ -1,0 +1,3 @@
+# Match the static C runtime used by the C++ targets.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

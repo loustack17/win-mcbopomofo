@@ -43,7 +43,8 @@ target_include_directories(McBopomofoEngine PUBLIC
     ${CMAKE_SOURCE_DIR}/src/Common
     ${CMAKE_SOURCE_DIR}/third_party/OpenCC/src
 )
-target_link_libraries(McBopomofoEngine PRIVATE BopomofoBraille icuuc icuin)
+target_link_libraries(McBopomofoEngine PRIVATE BopomofoBraille McBopomofoCoreRs icuuc icuin)
+add_dependencies(McBopomofoEngine McBopomofoCoreRsBuild)
 
 # Force C++17 for the engine to maintain compatibility with std::string_view iterators
 set_target_properties(McBopomofoEngine PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)

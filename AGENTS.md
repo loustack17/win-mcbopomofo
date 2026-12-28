@@ -11,8 +11,10 @@
 # Architecture direction
 
 - Follow `docs/maintenance-direction.md` when planning cleanup or refactoring.
-- Keep C++ as the primary implementation language. Prefer one maintained implementation language, or at most two if a second language replaces existing complexity.
-- Consider Rust or Zig only for a concrete replacement with clear maintenance benefits; do not introduce both alongside C++.
+- Rust is the target language. Migrate the maintained C++ code incrementally until the project is native Rust; do not introduce a third implementation language.
+- Write new self-contained components in Rust under `rust/`. Keep fixes to existing C++ modules in C++ until that module is migrated.
+- Migrate one module at a time. Keep the existing C++ tests unchanged as the behavior contract, remove the replaced C++ code in the same change, and never maintain two implementations.
+- Link a single Rust static library into each C++ executable. Confine `unsafe` to the FFI and Windows API boundaries and document every use.
 - Gradually reduce maintained C, VBScript, and PowerShell code by consolidating responsibilities and removing verified dead code. Preserve required Windows build and installer integration until a validated replacement exists.
 - Do not rewrite third-party dependencies or alter language statistics just to change GitHub's language chart.
 - Migrate incrementally, preserve input behavior and installation compatibility, and verify each replacement before removing the old path.

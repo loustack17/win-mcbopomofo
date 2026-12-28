@@ -28,7 +28,13 @@
 
 ## 開發與測試
 
-需要具備 C++ 桌面開發工具與 Windows SDK 的 Visual Studio，以及 CMake。製作安裝檔另外需要 WiX Toolset 7；建置 ARM64 時也要安裝對應的編譯工具。
+需要具備 C++ 桌面開發工具與 Windows SDK 的 Visual Studio，以及 CMake 與 [Rust](https://rustup.rs/)。製作安裝檔另外需要 WiX Toolset 7；建置 ARM64 時也要安裝對應的編譯工具。
+
+專案正逐步以 Rust 改寫，Rust 程式碼放在 `rust/`，由 CMake 一併建置。製作安裝檔前先加入各架構的編譯目標：
+
+```powershell
+rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+```
 
 基本建置與測試：
 
@@ -53,6 +59,7 @@ wix eula accept wix7
 
 - `src/Client`：載入應用程式的輸入法元件，處理按鍵、組字與文字提交。
 - `src/Server`：輸入引擎、候選字處理與選字視窗。
+- `rust`：以 Rust 改寫的元件。
 - `src/ConfigApp`：設定程式。
 - `src/Common`：共用的通訊與工具。
 - `data`：詞庫、語言模型與注音資料。
