@@ -1,6 +1,6 @@
 # 小麥注音 Windows 維護版
 
-[![目前版本](https://img.shields.io/github/v/release/loustack17/win-mcbopomofo?include_prereleases&label=%E7%89%88%E6%9C%AC)](https://github.com/loustack17/win-mcbopomofo/releases)
+[![目前版本](https://img.shields.io/github/v/release/loustack17/win-mcbopomofo?label=%E7%89%88%E6%9C%AC)](https://github.com/loustack17/win-mcbopomofo/releases)
 [![建置與發行](https://github.com/loustack17/win-mcbopomofo/actions/workflows/fork-ci.yml/badge.svg?branch=master)](https://github.com/loustack17/win-mcbopomofo/actions/workflows/fork-ci.yml)
 
 這個專案來自 [OpenVanilla 的 Windows 版小麥注音](https://github.com/openvanilla/win-mcbopomofo)。原始開發與 Windows 移植都是上游作者和貢獻者的成果，作者與版權標示也都保留。
