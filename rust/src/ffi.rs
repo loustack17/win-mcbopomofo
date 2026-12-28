@@ -1,9 +1,11 @@
 //! C ABI used by the remaining C++ code. Keep in sync with the declarations in
-//! `src/Server/CandidateUsage.cpp`.
+//! `src/Server/RustCore.h`.
 
+use std::ffi::c_void;
 use std::path::PathBuf;
 
 use crate::candidate_usage::CandidateUsage;
+use crate::numbers;
 
 /// Borrowed UTF-8 text owned by the caller.
 #[repr(C)]
@@ -14,6 +16,13 @@ pub struct Utf8Slice {
 }
 
 impl Utf8Slice {
+    fn new(text: &str) -> Self {
+        Self {
+            data: text.as_ptr(),
+            length: text.len(),
+        }
+    }
+
     /// Returns `None` if the text is not valid UTF-8.
     ///
     /// # Safety
@@ -86,5 +95,28 @@ pub unsafe extern "C" fn mcb_candidate_usage_weight(
     match (reading, value) {
         (Some(reading), Some(value)) => usage.weight(reading, value),
         _ => 0,
+    }
+}
+
+/// Calls `receive` with each candidate in order. The text is only valid during
+/// the call.
+///
+/// # Safety
+/// `number` must be a valid slice. `receive` must accept `context` and must not
+/// unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_number_candidates(
+    number: Utf8Slice,
+    receive: unsafe extern "C" fn(context: *mut c_void, candidate: Utf8Slice),
+    context: *mut c_void,
+) {
+    // SAFETY: Guaranteed by the caller.
+    let Some(number) = (unsafe { number.as_str() }) else {
+        return;
+    };
+    for candidate in numbers::candidates(number) {
+        // SAFETY: `candidate` outlives the call; the rest is guaranteed by the
+        // caller.
+        unsafe { receive(context, Utf8Slice::new(&candidate)) };
     }
 }

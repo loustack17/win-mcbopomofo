@@ -1,4 +1,4 @@
-// Copyright (c) 2023 and onwards The McBopomofo Authors.
+// Copyright (c) 2024 and onwards The McBopomofo Authors.
 //
 // Permission is hereby granted, free of charge, to any person
 // obtaining a copy of this software and associated documentation
@@ -20,17 +20,40 @@
 // WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // OTHER DEALINGS IN THE SOFTWARE.
+#ifndef SRC_RUSTCORE_H_
+#define SRC_RUSTCORE_H_
 
-#ifndef SRC_CHINESENUMBERS_SUZHOUNUMBERS_H_
-#define SRC_CHINESENUMBERS_SUZHOUNUMBERS_H_
-
+#include <cstddef>
 #include <string>
 
-namespace SuzhouNumbers {
+// Functions implemented in Rust. Keep in sync with rust/src/ffi.rs.
+extern "C" {
 
-std::string Generate(const std::string& intPart, const std::string& decPart,
-                     const std::string& unit, bool preferInitialVertical);
+struct McbUtf8Slice {
+  const char* data;
+  size_t length;
+};
 
-}  // namespace SuzhouNumbers
+void* mcb_candidate_usage_new(McbUtf8Slice path);
+void mcb_candidate_usage_free(void* usage);
+bool mcb_candidate_usage_record(void* usage, McbUtf8Slice reading,
+                                McbUtf8Slice value);
+size_t mcb_candidate_usage_weight(const void* usage, McbUtf8Slice reading,
+                                  McbUtf8Slice value);
 
-#endif  // SRC_CHINESENUMBERS_SUZHOUNUMBERS_H_
+void mcb_number_candidates(McbUtf8Slice number,
+                           void (*receive)(void* context,
+                                           McbUtf8Slice candidate),
+                           void* context);
+
+}  // extern "C"
+
+namespace McBopomofo {
+
+inline McbUtf8Slice ToSlice(const std::string& text) {
+  return {text.data(), text.size()};
+}
+
+}  // namespace McBopomofo
+
+#endif  // SRC_RUSTCORE_H_

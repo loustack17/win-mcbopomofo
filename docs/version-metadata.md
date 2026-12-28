@@ -33,6 +33,11 @@ Never reset it when moving from beta to rc or stable, or when changing PATCH.
 It may restart at 1 only when MAJOR or MINOR increases. MAJOR and MINOR must fit
 0..255 and WINDOWS_REVISION must fit 1..65535; generation rejects invalid values.
 
+The `rust` branch uses the separate `2.0.0-alpha.N` line for test builds, so that
+its versions never collide with releases from `master`. Its higher MSI version
+installs over any 1.0 release. Returning to a 1.0 release requires uninstalling
+the test build first.
+
 Historical example: `1.0.0-beta.3` -> MSI `1.0.3` -> numeric PE resources `1.0.3.0`.
 This upgrades the legacy `1.0.0.0` MSI, which compares as `1.0.0`. Read the current
 mapping from `Version.cmake` and generated `version.json`. Full semantic

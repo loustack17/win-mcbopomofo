@@ -8,16 +8,16 @@ on:
         type: boolean
         default: false
   push:
-    branches: [master]
+    branches: [master, rust]
   pull_request:
-    branches: [master]
+    branches: [master, rust]
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref == 'master')
+    if: contains(fromJSON('["refs/heads/master", "refs/heads/rust"]'), github.ref) || github.event_name == 'pull_request'
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}

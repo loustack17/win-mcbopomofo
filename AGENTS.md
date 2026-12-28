@@ -25,6 +25,7 @@
 - Use Conventional Commit subjects for new changes, with English subjects and bodies.
 
 - Use `master` as this fork's development and release trunk. Preserve `main` as the upstream reference.
+- Use `rust` as the long-lived branch for the Rust migration. Merge `master` into it regularly, but never merge it into `master` or publish a GitHub release from it without the maintainer's explicit decision. Distribute its builds only as Actions artifacts versioned `2.0.0-alpha.N`.
 - Use `.github/workflows/fork-ci.yml` for fork CI and releases; keep the legacy `build.yml` workflow disabled in GitHub.
 - Use the full semantic version alone for release titles, without localized suffixes. Indicate testing stages with beta or rc. Publish GitHub releases as latest, non-prerelease entries so the repository sidebar displays the version.
 

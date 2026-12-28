@@ -24,10 +24,6 @@ add_library(McBopomofoEngine STATIC
     ${SERVER_DIR}/Log.cpp
     ${ENGINE_DIR}/VariantAnnotator.cpp
     ${SERVER_DIR}/Big5Utils/Big5Utils.cpp
-    ${SERVER_DIR}/ChineseNumbers/ChineseNumbers.cpp
-    ${SERVER_DIR}/ChineseNumbers/StringUtils.cpp
-    ${SERVER_DIR}/ChineseNumbers/SuzhouNumbers.cpp
-    ${SERVER_DIR}/RomanNumbers/RomanNumbers.cpp
     ${SERVER_DIR}/NumberInputHelper.cpp
     ${SERVER_DIR}/IcuTransformInputHelper.cpp
     ${SERVER_DIR}/DictionaryService.cpp

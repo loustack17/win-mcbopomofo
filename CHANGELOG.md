@@ -1,9 +1,12 @@
 # Changelog
 
-## 1.0.0-beta.11
+## 2.0.0-alpha.1
 
-- Start the incremental Rust migration: candidate usage counting now runs in the `rust/` crate, with unchanged behavior and file format.
-- Build and test the Rust crate for x64, x86, and ARM64 as part of the CMake build and CI.
+Test build from the `rust` branch.
+
+- Start the incremental Rust migration in the `rust/` crate, built for x64, x86, and ARM64 by CMake and CI.
+- Move candidate usage counting to Rust with unchanged behavior and file format.
+- Move Chinese, Roman, and Suzhou number conversion to Rust with unchanged output.
 
 ## 1.0.0-beta.10
 

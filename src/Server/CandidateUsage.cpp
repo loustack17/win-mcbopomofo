@@ -23,26 +23,9 @@
 #include "CandidateUsage.h"
 
 #include "Log.h"
-
-// Keep in sync with rust/src/ffi.rs.
-extern "C" {
-struct McbUtf8Slice {
-  const char* data;
-  size_t length;
-};
-void* mcb_candidate_usage_new(McbUtf8Slice path);
-void mcb_candidate_usage_free(void* usage);
-bool mcb_candidate_usage_record(void* usage, McbUtf8Slice reading,
-                                McbUtf8Slice value);
-size_t mcb_candidate_usage_weight(const void* usage, McbUtf8Slice reading,
-                                  McbUtf8Slice value);
-}
+#include "RustCore.h"
 
 namespace McBopomofo {
-
-static McbUtf8Slice ToSlice(const std::string& text) {
-  return {text.data(), text.size()};
-}
 
 void CandidateUsage::Deleter::operator()(void* usage) const {
   mcb_candidate_usage_free(usage);
