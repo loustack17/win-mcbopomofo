@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.9
+
+- Merge upstream `ce233d6`: updated phrase data (`data.txt`, `data-plain-bpmf.txt`, `associated-phrases-v2.txt`) and the number-row passthrough guard from `7f7ae3a`.
+- Keep the fork's top-row digit commit behavior; adapt the upstream number-row regression to assert it.
+
 ## 1.0.0-beta.8
 
 - Commit unassigned top-row digits directly in Chinese mode, including pending completed Chinese at the end of the composing buffer.

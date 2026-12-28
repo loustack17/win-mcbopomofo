@@ -776,6 +776,35 @@ TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
   EXPECT_TRUE(mapIpcKey(payload).ctrlPressed);
 }
 
+
+// Upstream 7f7ae3a expected these digits to pass through when the buffer is
+// empty. This fork commits unassigned top-row digits itself (see
+// TopRowDigitsCommitFromEmptyState), including when pending Chinese exists, so
+// the digit is consumed exactly once and never reaches the error path.
+TEST_F(BugReproTest, NumberRowCommitsForLayoutsWithoutNumberKeys) {
+  const Formosa::Mandarin::BopomofoKeyboardLayout* layouts[] = {
+      Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout(),
+      Formosa::Mandarin::BopomofoKeyboardLayout::ETen26Layout(),
+  };
+
+  for (const auto* layout : layouts) {
+    keyHandler->setKeyboardLayout(layout);
+
+    for (char digit = '0'; digit <= '9'; ++digit) {
+      InputStates::Inputting state("", 0);
+      int errorCount = 0;
+      int stateCount = 0;
+
+      EXPECT_TRUE(keyHandler->handle(
+          Key::asciiKey(digit), &state,
+          [&stateCount](std::unique_ptr<InputState>) { stateCount++; },
+          [&errorCount]() { errorCount++; }));
+      EXPECT_EQ(errorCount, 0);
+      EXPECT_EQ(stateCount, 1);
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
