@@ -13,7 +13,8 @@
 - Follow `docs/maintenance-direction.md` when planning cleanup or refactoring.
 - Rust is the target language. Migrate the maintained C++ code incrementally until the project is native Rust; do not introduce a third implementation language.
 - Write new self-contained components in Rust under `rust/`. Keep fixes to existing C++ modules in C++ until that module is migrated.
-- Migrate one module at a time. Keep the existing C++ tests unchanged as the behavior contract, remove the replaced C++ code in the same change, and never maintain two implementations.
+- Migrate one module at a time, remove the replaced C++ code in the same change, and never maintain two implementations.
+- Treat the existing C++ tests as the behavior contract. Keep the expectations of tests whose C++ interface remains. When the tested interface is removed, port its tests to Rust with the original expected values, and drop only cases for functionality removed on purpose.
 - Link a single Rust static library into each C++ executable. Confine `unsafe` to the FFI and Windows API boundaries and document every use.
 - Gradually reduce maintained C, VBScript, and PowerShell code by consolidating responsibilities and removing verified dead code. Preserve required Windows build and installer integration until a validated replacement exists.
 - Do not rewrite third-party dependencies or alter language statistics just to change GitHub's language chart.
@@ -31,6 +32,7 @@
 - Use Conventional Commit subjects for new changes, with English subjects and bodies.
 
 - Use `master` as this fork's development and release trunk. Preserve `main` as the upstream reference.
+- Work on a new branch and merge into `rust` or `master` only through a pull request, after both automated reviewers have finished and their valid findings are resolved. Do not push to these branches directly.
 - Use `rust` as the long-lived branch for the Rust migration. Merge `master` into it regularly, but never merge it into `master` or publish a GitHub release from it without the maintainer's explicit decision. Distribute its builds only as Actions artifacts versioned `2.0.0-alpha.N`.
 - Use `.github/workflows/fork-ci.yml` for fork CI and releases; keep the legacy `build.yml` workflow disabled in GitHub.
 - Use the full semantic version alone for release titles, without localized suffixes. Indicate testing stages with beta or rc. Publish GitHub releases as latest, non-prerelease entries so the repository sidebar displays the version.

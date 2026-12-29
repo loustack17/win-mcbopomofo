@@ -11,6 +11,8 @@ mod sys {
     #[cfg_attr(windows, link(name = "icuin"))]
     unsafe extern "C" {
         pub fn ucal_getNow() -> f64;
+        #[cfg(test)]
+        pub fn ucal_setDefaultTimeZone(zone: *const u16, status: *mut i32);
         pub fn ucal_open(
             zone: *const u16,
             zone_length: i32,
@@ -67,6 +69,18 @@ impl Timestamp {
         // SAFETY: The function has no preconditions.
         Self(unsafe { sys::ucal_getNow() })
     }
+}
+
+/// Makes UTC the zone of calendars opened without one, so that tests do not
+/// depend on the host.
+#[cfg(test)]
+pub fn set_default_zone_to_utc() {
+    const UTC: [u16; 4] = [b'U' as u16, b'T' as u16, b'C' as u16, 0];
+    let mut status = 0;
+    // SAFETY: The zone is NUL-terminated UTF-16 and `status` is a valid error
+    // code that reports no earlier failure.
+    unsafe { sys::ucal_setDefaultTimeZone(UTC.as_ptr(), &raw mut status) };
+    assert!(status <= 0, "ICU error {status}");
 }
 
 /// `UCalendarType`

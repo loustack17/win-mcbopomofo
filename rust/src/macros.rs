@@ -200,16 +200,25 @@ fn sexagenary(year: i32, first: &[&str; 10], second: &[&str; 12]) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::sync::Once;
 
     use super::*;
+    use crate::icu::set_default_zone_to_utc;
 
-    /// Monday, 15 June 2026, 11:30 UTC: the same date from UTC-11 to UTC+12.
+    /// Monday, 15 June 2026, 11:30 UTC.
     const NOW: Timestamp = Timestamp::from_millis(1_781_523_000_000.0);
 
-    fn expanded(name: &str) -> String {
-        Macro::parse(&format!("{PREFIX}{name}"))
-            .unwrap_or_else(|| panic!("unknown macro {name}"))
+    /// Expands a dictionary value at `NOW` in UTC.
+    fn expand(value: &str) -> String {
+        static UTC: Once = Once::new();
+        UTC.call_once(set_default_zone_to_utc);
+        Macro::parse(value)
+            .unwrap_or_else(|| panic!("unknown macro {value}"))
             .expand(NOW)
+    }
+
+    fn expanded(name: &str) -> String {
+        expand(&format!("{PREFIX}{name}"))
     }
 
     #[test]
@@ -223,9 +232,7 @@ mod tests {
             .collect();
         assert_eq!(macros.len(), 49);
         for name in macros {
-            let result = Macro::parse(name)
-                .unwrap_or_else(|| panic!("unknown macro {name}"))
-                .expand(NOW);
+            let result = expand(name);
             assert_ne!(result, "", "{name}");
             if name.contains("_YEAR_") {
                 assert!(
@@ -239,7 +246,7 @@ mod tests {
             }
             if name.contains("TIME_NOW") {
                 assert!(
-                    result.contains(':') && !result.contains(['月', '/']),
+                    result.contains("11:30") && !result.contains(['月', '/']),
                     "{name}: {result}"
                 );
             }
