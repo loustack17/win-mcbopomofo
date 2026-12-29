@@ -35,13 +35,6 @@ struct McbUtf8Slice {
   size_t length;
 };
 
-void* mcb_candidate_usage_new(McbUtf8Slice path);
-void mcb_candidate_usage_free(void* usage);
-bool mcb_candidate_usage_record(void* usage, McbUtf8Slice reading,
-                                McbUtf8Slice value);
-size_t mcb_candidate_usage_weight(const void* usage, McbUtf8Slice reading,
-                                  McbUtf8Slice value);
-
 // Receives text that is only valid during the call.
 struct McbTextReceiver {
   void (*receive)(void* context, McbUtf8Slice text);
@@ -49,8 +42,6 @@ struct McbTextReceiver {
 };
 
 bool mcb_expand_macro(McbUtf8Slice text, McbTextReceiver receiver);
-void mcb_bopomofo_to_braille(McbUtf8Slice text, bool ascii,
-                             McbTextReceiver receiver);
 
 struct McbTextConverter {
   void (*convert)(void* context, McbUtf8Slice text, McbTextReceiver output);
@@ -60,12 +51,6 @@ struct McbTextConverter {
 struct McbUnigramReceiver {
   void (*receive)(void* context, McbUtf8Slice value, double score,
                   McbUtf8Slice rawValue);
-  void* context;
-};
-
-struct McbPhraseReceiver {
-  void (*receive)(void* context, McbUtf8Slice value,
-                  const McbUtf8Slice* readings, size_t readingCount);
   void* context;
 };
 
@@ -91,12 +76,6 @@ void mcb_dictionary_set_converter(void* dictionary, McbTextConverter converter);
 void mcb_dictionary_unigrams(const void* dictionary, McbUtf8Slice reading,
                              McbUnigramReceiver receiver);
 bool mcb_dictionary_has_unigrams(const void* dictionary, McbUtf8Slice reading);
-void mcb_dictionary_associated_phrases(const void* dictionary,
-                                       McbUtf8Slice value,
-                                       const McbUtf8Slice* readings,
-                                       size_t readingCount,
-                                       McbPhraseReceiver receiver);
-
 enum McbInputMode {
   kMcbBig5Input,
   kMcbNumberInput,
@@ -157,94 +136,172 @@ struct McbReadingState {
   bool hasToneOnly;
 };
 
-// Starts on the Standard layout.
-void* mcb_reading_new();
-void mcb_reading_free(void* reading);
-void mcb_reading_set_layout(void* reading, McbKeyboardLayout layout);
-bool mcb_reading_accepts(const void* reading, char key);
-// Returns false, changing nothing, when the key is not accepted.
-bool mcb_reading_push(void* reading, char key);
-void mcb_reading_backspace(void* reading);
-void mcb_reading_clear(void* reading);
-McbReadingState mcb_reading_state(const void* reading);
-void mcb_reading_display_text(const void* reading, McbTextReceiver receiver);
-void mcb_reading_syllable(const void* reading, McbTextReceiver receiver);
-// The syllables of the reading are joined by '-'.
-void mcb_bopomofo_to_pinyin(McbUtf8Slice reading, McbTextReceiver receiver);
-
-// Receives one candidate of a reading, only valid during the call.
+// Receives one candidate, only valid during the call.
 struct McbCandidateReceiver {
   void (*receive)(void* context, McbUtf8Slice reading, McbUtf8Slice value,
                   McbUtf8Slice rawValue);
   void* context;
 };
 
-enum McbOverrideKind {
-  kMcbOverrideWithHighScore,
-  kMcbOverrideWithTopScore,
+// The text being composed: the unfinished reading, the readings around it, and
+// their words. Positions and cursors count readings.
+void* mcb_composition_new();
+void mcb_composition_free(void* composition);
+void mcb_composition_set_layout(void* composition, McbKeyboardLayout layout);
+void mcb_composition_set_selects_after_cursor(void* composition,
+                                              bool selectsAfterCursor);
+// An empty path keeps the usage counts in memory only.
+void mcb_composition_set_usage_path(void* composition, McbUtf8Slice path);
+
+bool mcb_composition_accepts_key(const void* composition, char key);
+// Returns false, changing nothing, when the key is not accepted.
+bool mcb_composition_push_key(void* composition, char key);
+void mcb_composition_reading_backspace(void* composition);
+void mcb_composition_clear_reading(void* composition);
+McbReadingState mcb_composition_reading_state(const void* composition);
+
+struct McbPosition {
+  size_t length;  // The number of readings.
+  size_t cursor;
 };
 
-// Positions and cursors count readings.
-void* mcb_grid_new();
-void mcb_grid_free(void* grid);
-void mcb_grid_clear(void* grid);
-size_t mcb_grid_length(const void* grid);
-size_t mcb_grid_cursor(const void* grid);
+McbPosition mcb_composition_position(const void* composition);
+size_t mcb_composition_candidate_position(const void* composition,
+                                          size_t cursor);
+void mcb_composition_clear(void* composition);
+
+// Returns false when the dictionary has no word for the reading.
+bool mcb_composition_compose_reading(void* composition, const void* dictionary,
+                                     bool applyMemory);
+void mcb_composition_insert(void* composition, const void* dictionary,
+                            McbUtf8Slice reading);
+void mcb_composition_insert_with_value(void* composition,
+                                       const void* dictionary,
+                                       McbUtf8Slice reading,
+                                       McbUtf8Slice value);
+
+enum McbDeletion { kMcbDeleteBeforeCursor, kMcbDeleteAfterCursor };
+
+bool mcb_composition_delete(void* composition, const void* dictionary,
+                            McbDeletion deletion);
+void mcb_composition_delete_candidate_reading(void* composition,
+                                              const void* dictionary);
+
+enum McbCursorMove {
+  kMcbCursorLeft,
+  kMcbCursorRight,
+  kMcbCursorHome,
+  kMcbCursorEnd,
+};
+
 // A cursor beyond the end moves to the end.
-void mcb_grid_set_cursor(void* grid, size_t cursor);
-bool mcb_grid_insert_reading(void* grid, const void* dictionary,
-                             McbUtf8Slice reading);
-bool mcb_grid_delete_before_cursor(void* grid, const void* dictionary);
-bool mcb_grid_delete_after_cursor(void* grid, const void* dictionary);
-// Calls the receiver once for each reading.
-void mcb_grid_readings(const void* grid, McbTextReceiver receiver);
-void mcb_grid_candidates(const void* grid, size_t position,
-                         McbCandidateReceiver receiver);
-// An empty reading matches any node.
-bool mcb_grid_override(void* grid, size_t position, McbUtf8Slice reading,
-                       McbUtf8Slice value, McbOverrideKind kind);
+void mcb_composition_set_cursor(void* composition, size_t cursor);
+bool mcb_composition_move_cursor(void* composition, McbCursorMove movement);
+void mcb_composition_step_back_to_candidates(void* composition);
 
-// A walk is a snapshot, which later changes of the grid do not affect.
-void* mcb_grid_walk(const void* grid);
-void mcb_walk_free(void* walk);
-
-struct McbWalkedNode {
-  McbUtf8Slice reading;
-  McbUtf8Slice value;
-  double score;
-  size_t length;
-  bool isOverridden;
+struct McbComposedText {
+  McbUtf8Slice text;
+  size_t cursor;  // In bytes.
+  // Both empty when the cursor is not between readings.
+  McbUtf8Slice readingBefore;
+  McbUtf8Slice readingAfter;
+  bool isAnnotated;
+  McbAnnotationFlags annotation;
 };
 
-struct McbWalkedNodeReceiver {
-  void (*receive)(void* context, McbWalkedNode node);
+struct McbComposedReceiver {
+  void (*receive)(void* context, McbComposedText composed);
   void* context;
 };
 
-void mcb_walk_nodes(const void* walk, McbWalkedNodeReceiver receiver);
+// The annotator may be null.
+void mcb_composition_text(const void* composition, bool annotationEnabled,
+                          const void* annotator, McbComposedReceiver receiver);
 
-struct McbNodePosition {
-  bool found;
-  size_t index;
-  size_t end;  // The cursor position right after the node.
+enum McbMarkingStatus {
+  kMcbMarkingUnavailableWithFontAnnotation,
+  kMcbMarkingTooShort,
+  kMcbMarkingTooLong,
+  kMcbMarkingAlreadyExists,
+  kMcbMarkingAddable,
 };
 
-McbNodePosition mcb_walk_find_node(const void* walk, size_t cursor);
-
-enum McbSuggestion {
-  kMcbNoSuggestion,
-  kMcbSuggestWithHighScore,
-  kMcbSuggestWithTopScore,
+struct McbMarking {
+  McbUtf8Slice text;
+  size_t cursor;  // In bytes.
+  McbUtf8Slice head;
+  McbUtf8Slice marked;
+  McbUtf8Slice tail;
+  McbUtf8Slice reading;        // Joined by '-', as a user phrase is stored.
+  McbUtf8Slice spokenReading;  // Separated by spaces, to be shown.
+  McbMarkingStatus status;
+  // The fewest or most readings, for a marking that is too short or long.
+  size_t readingLimit;
 };
 
-void* mcb_user_override_new(size_t capacity, double halfLifeSeconds);
-void mcb_user_override_free(void* model);
-void mcb_user_override_observe(void* model, const void* walkBefore,
-                               const void* walkAfter, size_t cursor,
-                               double timestamp);
-McbSuggestion mcb_user_override_suggest(const void* model, const void* walk,
-                                        size_t cursor, double timestamp,
-                                        McbTextReceiver value);
+struct McbMarkingReceiver {
+  void (*receive)(void* context, McbMarking marking);
+  void* context;
+};
+
+// Marks the readings between begin and the cursor. The annotator may be null.
+void mcb_composition_marking(const void* composition, const void* dictionary,
+                             size_t begin, bool annotationEnabled,
+                             const void* annotator,
+                             McbMarkingReceiver receiver);
+
+enum McbOutputForm {
+  kMcbOutputReadings,
+  kMcbOutputHtmlRuby,
+  kMcbOutputHanyuPinyin,
+  kMcbOutputBrailleUnicode,
+  kMcbOutputBrailleAscii,
+};
+
+void mcb_composition_output(const void* composition, McbOutputForm form,
+                            McbTextReceiver receiver);
+
+void mcb_composition_candidates(const void* composition, bool orderedByUsage,
+                                McbCandidateReceiver receiver);
+// The cursor moves past the chosen word, or else to cursor.
+void mcb_composition_choose(void* composition, McbUtf8Slice reading,
+                            McbUtf8Slice value, size_t cursor,
+                            bool movePastWord);
+// Returns false when the count could not be saved.
+bool mcb_composition_record_selection(void* composition, McbUtf8Slice reading,
+                                      McbUtf8Slice value,
+                                      McbUtf8Slice rawValue);
+bool mcb_composition_cycle_candidate(void* composition, bool backwards,
+                                     bool orderedByUsage);
+bool mcb_composition_has_alternatives_before_cursor(const void* composition,
+                                                    McbUtf8Slice reading);
+
+enum McbPrefixSearch {
+  kMcbNoWordBeforeCursor,
+  kMcbNothingContinues,
+  kMcbPrefixFound,
+};
+
+struct McbPrefixReceiver {
+  void (*receive)(void* context, size_t position, McbUtf8Slice reading,
+                  McbUtf8Slice value);
+  void* context;
+};
+
+// Calls the receiver when a prefix of associated phrases is found.
+McbPrefixSearch mcb_composition_prefix_before_cursor(
+    const void* composition, const void* dictionary,
+    McbPrefixReceiver receiver);
+// The associated phrases that begin with the prefix.
+void mcb_completions(const void* dictionary, McbUtf8Slice reading,
+                     McbUtf8Slice value, McbCandidateReceiver receiver);
+// What follows the prefix in the associated phrases that begin with it.
+void mcb_completion_endings(const void* dictionary, McbUtf8Slice reading,
+                            McbUtf8Slice value, McbCandidateReceiver receiver);
+void mcb_composition_insert_completion(
+    void* composition, const void* dictionary, size_t position,
+    McbUtf8Slice prefixReading, McbUtf8Slice prefixValue, McbUtf8Slice reading,
+    McbUtf8Slice value);
 
 }  // extern "C"
 

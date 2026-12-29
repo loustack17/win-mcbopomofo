@@ -109,32 +109,6 @@ bool McBopomofoLM::hasUnigrams(const std::string& key) {
   return mcb_dictionary_has_unigrams(dictionary_.get(), ToSlice(key));
 }
 
-std::vector<AssociatedPhrasesV2::Phrase> McBopomofoLM::findAssociatedPhrasesV2(
-    const std::string& prefixValue,
-    const std::vector<std::string>& prefixReadings) const {
-  std::vector<McbUtf8Slice> readings;
-  readings.reserve(prefixReadings.size());
-  for (const auto& reading : prefixReadings) {
-    readings.push_back(ToSlice(reading));
-  }
-
-  std::vector<AssociatedPhrasesV2::Phrase> phrases;
-  mcb_dictionary_associated_phrases(
-      dictionary_.get(), ToSlice(prefixValue), readings.data(), readings.size(),
-      {[](void* context, McbUtf8Slice value, const McbUtf8Slice* slices,
-          size_t count) {
-         std::vector<std::string> phraseReadings;
-         phraseReadings.reserve(count);
-         for (size_t i = 0; i < count; ++i) {
-           phraseReadings.push_back(ToString(slices[i]));
-         }
-         static_cast<std::vector<AssociatedPhrasesV2::Phrase>*>(context)
-             ->emplace_back(ToString(value), std::move(phraseReadings));
-       },
-       &phrases});
-  return phrases;
-}
-
 void McBopomofoLM::setPhraseReplacementEnabled(bool enabled) {
   mcb_dictionary_set_replacement_enabled(dictionary_.get(), enabled);
 }

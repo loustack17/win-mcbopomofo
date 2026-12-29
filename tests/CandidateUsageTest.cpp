@@ -1,12 +1,10 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "CandidateUsage.h"
 #include "KeyHandlerTestFixture.h"
 
 using namespace McBopomofo;
@@ -127,26 +125,6 @@ TEST_F(CandidateUsageTest, DeletingTheFileClearsCounts) {
   select(kShi4, "事");
   type(kShi4);
   EXPECT_EQ(values(), (Values{"是", "事", "市"}));
-}
-
-TEST_F(CandidateUsageTest, MalformedLinesAreIgnored) {
-  {
-    std::ofstream file(path_, std::ios::binary);
-    file << "garbage\n\n-\tㄕˋ\t是\n3\tㄕˋ\n9\t\t事\n2\tㄕˋ\t市\r\n";
-  }
-  CandidateUsage usage;
-  usage.setPath(path_);
-  EXPECT_EQ(usage.weight("ㄕˋ", "市"), 2u);
-  EXPECT_EQ(usage.weight("ㄕˋ", "是"), 0u);
-  EXPECT_EQ(usage.weight("", "事"), 0u);
-}
-
-TEST_F(CandidateUsageTest, UnwritablePathStillCountsInMemory) {
-  CandidateUsage usage;
-  usage.setPath(directory_ / "missing" / "candidate-usage.txt");
-  usage.record("ㄕˋ", "市");
-  usage.record("ㄕˋ", "市");
-  EXPECT_EQ(usage.weight("ㄕˋ", "市"), 2u);
 }
 
 }  // namespace

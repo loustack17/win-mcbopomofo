@@ -24,23 +24,18 @@
 #include "KeyHandler.h"
 
 #include <algorithm>
-#include <chrono>
 #include <memory>
-#include <sstream>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "AssociatedPhrasesV2.h"
 #include "LanguageModelLoader.h"
 #include "RustCore.h"
-#include "UTF8Helper.h"
 #include "UTFHelper.h"
-#include "VariantAnnotator.h"
 
 namespace McBopomofo {
 
-constexpr char kSpaceSeparator[] = " ";
 constexpr char kPunctuationListKey = '`';  // Hit the key to bring up the list.
 constexpr char kPunctuationListUnigramKey[] = "_punctuation_list";
 constexpr char kPunctuationKeyPrefix[] = "_punctuation_";
@@ -48,13 +43,6 @@ constexpr char kCtrlPunctuationKeyPrefix[] = "_ctrl_punctuation_";
 constexpr char kHalfWidthPunctuationKeyPrefix[] = "_half_punctuation_";
 constexpr char kLetterPrefix[] = "_letter_";
 constexpr char kNumPadPrefix[] = "_numpad_";
-constexpr size_t kMinValidMarkingReadingCount = 2;
-constexpr size_t kMaxValidMarkingReadingCount = 8;
-
-constexpr int kUserOverrideModelCapacity = 500;
-constexpr double kObservedOverrideHalfLife = 5400.0;  // 1.5 hr.
-// Unigram whose score is below this shouldn't be put into user override model.
-constexpr double kNoOverrideThreshold = -8.0;
 
 static std::unique_ptr<InputState> BuildInputModeState(
     McbInputMode mode, const std::string& typed,
@@ -105,25 +93,22 @@ static bool PressInInputMode(McbInputMode mode, const void* dictionary,
   return true;
 }
 
-static bool MarkedPhraseExists(
-    const std::shared_ptr<McBopomofoLM>& lm,
-    const std::string& reading, const std::string& value) {
-  if (!lm->hasUnigrams(reading)) {
-    return false;
+static std::optional<McbOutputForm> OutputFormOf(KeyHandlerCtrlEnter behavior) {
+  switch (behavior) {
+    case KeyHandlerCtrlEnter::OutputBpmfReadings:
+      return kMcbOutputReadings;
+    case KeyHandlerCtrlEnter::OutputHTMLRubyText:
+      return kMcbOutputHtmlRuby;
+    case KeyHandlerCtrlEnter::OutputHanyuPinyin:
+      return kMcbOutputHanyuPinyin;
+    case KeyHandlerCtrlEnter::OutputTaiwanBrailleUnicode:
+      return kMcbOutputBrailleUnicode;
+    case KeyHandlerCtrlEnter::OutputTaiwanBrailleAscii:
+      return kMcbOutputBrailleAscii;
+    case KeyHandlerCtrlEnter::Disabled:
+      break;
   }
-
-  auto unigrams = lm->getUnigrams(reading);
-  return std::any_of(
-      unigrams.begin(), unigrams.end(),
-      [&value](const auto& unigram) { return unigram.value == value; });
-}
-
-static double GetEpochNowInSeconds() {
-  auto now = std::chrono::system_clock::now();
-  int64_t timestamp = std::chrono::time_point_cast<std::chrono::seconds>(now)
-                          .time_since_epoch()
-                          .count();
-  return static_cast<double>(timestamp);
+  return std::nullopt;
 }
 
 KeyHandler::KeyHandler(
@@ -132,11 +117,9 @@ KeyHandler::KeyHandler(
     std::shared_ptr<UserPhraseAdder> userPhraseAdder,
     std::unique_ptr<LocalizedStrings> localizedStrings)
     : lm_(std::move(languageModel)),
-      variantAnnotator_(std::move(variantAnnotator)),
-      grid_(lm_),
       userPhraseAdder_(std::move(userPhraseAdder)),
       localizedStrings_(std::move(localizedStrings)),
-      userOverrideModel_(kUserOverrideModelCapacity, kObservedOverrideHalfLife) {}
+      composition_(lm_, std::move(variantAnnotator)) {}
 
 bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
                         StateCallback stateCallback,
@@ -165,12 +148,12 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
   // See if it's valid BPMF reading.
   bool keyConsumedByReading = false;
-  if (!uppercaseLetter && reading_.isValidKey(simpleAscii)) {
-    reading_.combineKey(simpleAscii);
+  if (!uppercaseLetter && composition_.acceptsKey(simpleAscii)) {
+    composition_.pushKey(simpleAscii);
     keyConsumedByReading = true;
     // If asciiChar does not lead to a tone marker, we are done. Tone marker
     // would lead to composing of the reading, which is handled after this.
-    if (!reading_.hasToneMarker()) {
+    if (!composition_.readingState().hasTone) {
       stateCallback(buildInputtingState());
       return true;
     }
@@ -178,37 +161,17 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
   // Compose the reading if either there's a tone marker, or if the reading is
   // not empty, and space is pressed.
+  const McbReadingState reading = composition_.readingState();
   bool shouldComposeReading =
-      (reading_.hasToneMarker() && !reading_.hasToneMarkerOnly()) ||
-      (!reading_.isEmpty() && simpleAscii == Key::SPACE);
+      (reading.hasTone && !reading.hasToneOnly) ||
+      (!reading.isEmpty && simpleAscii == Key::SPACE);
 
   if (shouldComposeReading) {
-    std::string syllable = reading_.syllable();
-    reading_.clear();
-
-    if (!lm_->hasUnigrams(syllable)) {
+    if (!composition_.composeReading(
+            inputMode_ != McBopomofo::InputMode::PlainBopomofo)) {
       errorCallback();
       stateCallback(buildStateWithoutReading());
       return true;
-    }
-
-    grid_.insertReading(syllable);
-    walk();
-
-    if (inputMode_ != McBopomofo::InputMode::PlainBopomofo) {
-      UserOverrideModel::Suggestion suggestion = userOverrideModel_.suggest(
-          latestWalk_, actualCandidateCursorIndex(), GetEpochNowInSeconds());
-
-      if (!suggestion.empty()) {
-        ReadingGrid::OverrideType t =
-            suggestion.forceHighScoreOverride
-                ? ReadingGrid::OverrideType::kOverrideValueWithHighScore
-                : ReadingGrid::OverrideType::
-                      kOverrideValueWithScoreFromTopUnigram;
-        grid_.overrideCandidate(actualCandidateCursorIndex(),
-                                suggestion.candidate, t);
-        walk();
-      }
     }
     if (inputMode_ == McBopomofo::InputMode::McBopomofo &&
         associatedPhrasesEnabled_) {
@@ -219,7 +182,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
     } else if (inputMode_ == McBopomofo::InputMode::PlainBopomofo) {
       auto inputting = buildInputtingState();
       auto choosingCandidate =
-          buildChoosingCandidateState(inputting.get(), grid_.cursor());
+          buildChoosingCandidateState(inputting.get(), composition_.cursor());
       if (choosingCandidate->candidates.size() == 1) {
         reset();
         std::string reading = choosingCandidate->candidates[0].reading;
@@ -260,10 +223,9 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
   // Space also emits a space if not configured as a candidate choosing key.
   if (maybeNotEmptyState != nullptr && key.ascii == Key::SPACE &&
       (key.shiftPressed || !chooseCandidateUsingSpace_)) {
-    grid_.insertReading(" ");
-    walk();
+    composition_.insert(" ");
     auto inputtingState = buildInputtingState();
-    if (grid_.cursor() >= grid_.length()) {
+    if (composition_.cursor() >= composition_.length()) {
       // Steal the composingBuffer built by the inputting state.
       auto committingState = std::make_unique<InputStates::Committing>(
           inputtingState->composingBuffer);
@@ -277,11 +239,10 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
   // Space hit: see if we should enter the candidate choosing state.
   if ((simpleAscii == Key::SPACE || key.name == Key::KeyName::DOWN) &&
-      maybeNotEmptyState != nullptr && reading_.isEmpty()) {
-    size_t originalCursor = grid_.cursor();
-    if (originalCursor == grid_.length() &&
-        selectPhraseAfterCursorAsCandidate_ && moveCursorAfterSelection_) {
-      grid_.setCursor(originalCursor - 1);
+      maybeNotEmptyState != nullptr && composition_.readingState().isEmpty) {
+    size_t originalCursor = composition_.cursor();
+    if (originalCursor == composition_.length() && moveCursorAfterSelection_) {
+      composition_.stepBackToCandidates();
     }
     auto candidateState = buildChoosingCandidateState(
         buildInputtingState().get(), originalCursor);
@@ -301,8 +262,8 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
       return true;
     }
 
-    if (!reading_.isEmpty()) {
-      reading_.clear();
+    if (!composition_.readingState().isEmpty) {
+      composition_.clearReading();
       stateCallback(buildStateWithoutReading());
     } else {
       stateCallback(buildInputtingState());
@@ -345,7 +306,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
       return false;
     }
 
-    if (!reading_.isEmpty()) {
+    if (!composition_.readingState().isEmpty) {
       errorCallback();
       stateCallback(buildInputtingState());
       return true;
@@ -361,55 +322,14 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
     // Ctrl + Enter
     if (key.ctrlPressed && inputMode_ == InputMode::McBopomofo) {
-      if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputBpmfReadings) {
-        std::vector<std::string> readings = grid_.readings();
-        std::string readingValue;
-        for (auto it = readings.begin(); it != readings.end(); ++it) {
-          readingValue += *it;
-          if (it + 1 != readings.end()) {
-            readingValue += kJoinSeparator;
-          }
-        }
-
-        auto committingState =
-            std::make_unique<InputStates::Committing>(readingValue);
-        stateCallback(std::move(committingState));
-        reset();
-        return true;
+      const std::optional<McbOutputForm> form = OutputFormOf(ctrlEnterKey_);
+      if (!form) {
+        return false;
       }
-      if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputHTMLRubyText) {
-        auto output = getHTMLRubyText();
-        auto committingState =
-            std::make_unique<InputStates::Committing>(output);
-        stateCallback(std::move(committingState));
-        reset();
-        return true;
-      }
-      if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputHanyuPinyin) {
-        auto output = getHanyuPinyin();
-        auto committingState =
-            std::make_unique<InputStates::Committing>(output);
-        stateCallback(std::move(committingState));
-        reset();
-        return true;
-      }
-      if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputTaiwanBrailleUnicode) {
-        auto output = getTaiwanBraille(BrailleNotation::Unicode);
-        auto committingState =
-            std::make_unique<InputStates::Committing>(output);
-        stateCallback(std::move(committingState));
-        reset();
-        return true;
-      }
-      if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputTaiwanBrailleAscii) {
-        auto output = getTaiwanBraille(BrailleNotation::Ascii);
-        auto committingState =
-            std::make_unique<InputStates::Committing>(output);
-        stateCallback(std::move(committingState));
-        reset();
-        return true;
-      }
-      return false;
+      stateCallback(std::make_unique<InputStates::Committing>(
+          composition_.output(*form)));
+      reset();
+      return true;
     }
 
     // See if we are in Marking state, and, if a valid mark, accept it.
@@ -420,9 +340,9 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
         // If the cursor was at the end of the buffer when the marking started,
         // move back.
-        if (marking->markStartGridCursorIndex == grid_.length() &&
-            grid_.cursor() < marking->markStartGridCursorIndex) {
-          grid_.setCursor(grid_.length());
+        if (marking->markStartGridCursorIndex == composition_.length() &&
+            composition_.cursor() < marking->markStartGridCursorIndex) {
+          composition_.setCursor(composition_.length());
         }
 
         stateCallback(buildInputtingState());
@@ -459,14 +379,11 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
   // Punctuation key: backtick or grave accent.
   if (simpleAscii == kPunctuationListKey &&
       lm_->hasUnigrams(kPunctuationListUnigramKey)) {
-    if (reading_.isEmpty()) {
-      grid_.insertReading(kPunctuationListUnigramKey);
-      walk();
+    if (composition_.readingState().isEmpty) {
+      composition_.insert(kPunctuationListUnigramKey);
 
-      size_t originalCursor = grid_.cursor();
-      if (selectPhraseAfterCursorAsCandidate_) {
-        grid_.setCursor(originalCursor - 1);
-      }
+      size_t originalCursor = composition_.cursor();
+      composition_.stepBackToCandidates();
       auto inputtingState = buildInputtingState();
       auto choosingCandidateState =
           buildChoosingCandidateState(inputtingState.get(), originalCursor);
@@ -495,7 +412,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
         if (inputMode_ != InputMode::McBopomofo ||
             repeatedPunctuationToSelectCandidateEnabled_ ||
             dynamic_cast<InputStates::Empty*>(state) == nullptr ||
-            !reading_.isEmpty() || grid_.length() != 0) {
+            !composition_.isEmpty()) {
           return false;
         }
         auto unigrams = lm_->getUnigrams(punctuationKey);
@@ -507,7 +424,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
         return selected != unigrams.end() && selected->value == chrStr;
       };
       unigram = std::string(kHalfWidthPunctuationKeyPrefix) +
-                KeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
+                KeyboardLayoutName(composition_.keyboardLayout()) + "_" + chrStr;
       if (canPassThrough(unigram)) {
         return false;
       }
@@ -526,7 +443,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
     // Bopomofo layout-specific punctuation handling.
     unigram = std::string(kPunctuationKeyPrefix) +
-              KeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
+              KeyboardLayoutName(composition_.keyboardLayout()) + "_" + chrStr;
     if (handlePunctuation(unigram, state, stateCallback, errorCallback)) {
       return true;
     }
@@ -537,15 +454,15 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
       return true;
     }
 
-    if (simpleAscii >= '0' && simpleAscii <= '9' && reading_.isEmpty()) {
-      if (grid_.cursor() == grid_.length()) {
+    if (simpleAscii >= '0' && simpleAscii <= '9' &&
+        composition_.readingState().isEmpty) {
+      if (composition_.cursor() == composition_.length()) {
         auto committing = std::make_unique<InputStates::Committing>(
             buildInputtingState()->composingBuffer + chrStr);
         reset();
         stateCallback(std::move(committing));
       } else {
-        grid_.insertReading(chrStr);
-        walk();
+        composition_.insert(chrStr);
         stateCallback(buildInputtingState());
       }
       return true;
@@ -565,15 +482,8 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
           return true;
         }
 
-        grid_.insertReading(unigram);
-        size_t loc = grid_.cursor();
-        if (loc > 0) {  // Cursor must have moved after the insertion above.
-          --loc;
-
-          // Choose the uppercase letter.
-          grid_.overrideCandidate(loc, chrStr);
-        }
-        walk();
+        // Choose the uppercase letter.
+        composition_.insertWithValue(unigram, chrStr);
         auto inputtingState = buildInputtingState();
         // Steal the composingBuffer built by the inputting state.
         auto committingState = std::make_unique<InputStates::Committing>(
@@ -587,14 +497,13 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
   if (key.ascii != 0 && key.isFromNumberPad && maybeNotEmptyState != nullptr) {
     std::string unigram = kNumPadPrefix + std::string(1, key.ascii);
-    grid_.insertReading(unigram);
-    walk();
+    composition_.insert(unigram);
     stateCallback(buildInputtingState());
     return true;
   }
 
   // No key is handled. Refresh and consume the key.
-  if (reading_.isEmpty() && grid_.length() == 0) {
+  if (composition_.isEmpty()) {
     return false;
   }
 
@@ -612,13 +521,6 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
   }
 
   return false;
-}
-
-// Dynamic candidates such as date macros keep the same raw value while their
-// displayed value changes. Rewritten user phrases have no raw value.
-template <typename Candidate>
-static const std::string& UsageValue(const Candidate& candidate) {
-  return candidate.rawValue.empty() ? candidate.value : candidate.rawValue;
 }
 
 void KeyHandler::candidateSelected(
@@ -642,9 +544,9 @@ void KeyHandler::candidateSelected(
     return;
   }
 
-  pinNode(originalCursor, candidate);
+  composition_.choose(candidate, originalCursor, moveCursorAfterSelection_);
   if (candidateUsageOrderEnabled_) {
-    candidateUsage_.record(candidate.reading, UsageValue(candidate));
+    composition_.recordSelection(candidate);
   }
   auto inputting = buildInputtingState();
   auto copy = std::make_unique<InputStates::Inputting>(*inputting);
@@ -661,8 +563,8 @@ void KeyHandler::candidateAssociatedPhraseSelected(
     const InputStates::ChoosingCandidate::Candidate& candidate,
     const std::string& selectedReading, const std::string& selectedValue,
     const StateCallback& stateCallback) {
-  pinNodeWithAssociatedPhrase(cursorIndex, selectedReading, selectedValue,
-                              candidate.reading, candidate.value);
+  composition_.insertCompletion(cursorIndex, selectedReading, selectedValue,
+                                candidate);
   stateCallback(buildInputtingState());
 }
 
@@ -699,14 +601,8 @@ bool KeyHandler::candidatePanelPunctuationMaybeEntered(
     return false;
   }
 
-  if (selectPhraseAfterCursorAsCandidate_) {
-    grid_.deleteReadingAfterCursor();
-  } else {
-    grid_.deleteReadingBeforeCursor();
-  }
-
-  grid_.insertReading(unigramKey);
-  walk();
+  composition_.deleteCandidateReading();
+  composition_.insert(unigramKey);
 
   if (inputMode_ == InputMode::PlainBopomofo) {
     auto inputtingState = buildInputtingState();
@@ -736,14 +632,9 @@ void KeyHandler::candidatePanelPunctuationListCancelled(
     stateCallback(std::move(emptyIgnorePreviousState));
     return;
   }
-  if (selectPhraseAfterCursorAsCandidate_) {
-    grid_.deleteReadingAfterCursor();
-  } else {
-    grid_.deleteReadingBeforeCursor();
-  }
-  walk();
-  grid_.setCursor(originalCursor > 0 ? originalCursor - 1 : 0);
-  if (grid_.length() == 0) {
+  composition_.deleteCandidateReading();
+  composition_.setCursor(originalCursor > 0 ? originalCursor - 1 : 0);
+  if (composition_.length() == 0) {
     reset();
     stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
   } else {
@@ -761,8 +652,8 @@ void KeyHandler::candidatePanelCancelled(size_t originalCursor,
     stateCallback(std::move(emptyIgnorePreviousState));
     return;
   }
-  grid_.setCursor(originalCursor);
-  if (grid_.length() == 0 && reading_.isEmpty()) {
+  composition_.setCursor(originalCursor);
+  if (composition_.isEmpty()) {
     stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
   } else {
     stateCallback(buildInputtingState());
@@ -780,11 +671,11 @@ bool KeyHandler::handleCandidateKeyForTraditionalBopomofoIfRequired(
 
   std::string customPunctuation =
       std::string(kPunctuationKeyPrefix) +
-      KeyboardLayoutName(reading_.keyboardLayout()) + "_" +
+      KeyboardLayoutName(composition_.keyboardLayout()) + "_" +
       std::string(1, key.ascii);
 
   std::string punctuation = kPunctuationKeyPrefix + std::string(1, key.ascii);
-  bool shouldAutoSelectCandidate = reading_.isValidKey(chrStr) ||
+  bool shouldAutoSelectCandidate = composition_.acceptsKey(chrStr) ||
                                    lm_->hasUnigrams(customPunctuation) ||
                                    lm_->hasUnigrams(punctuation);
   if (!shouldAutoSelectCandidate) {
@@ -818,11 +709,7 @@ void KeyHandler::excludePhrase(const std::string& reading,
   onAddNewPhrase_(value);
 }
 
-void KeyHandler::reset() {
-  reading_.clear();
-  grid_.clear();
-  latestWalk_ = Walk();
-}
+void KeyHandler::reset() { composition_.clear(); }
 
 #pragma region Settings
 
@@ -832,14 +719,15 @@ void KeyHandler::setInputMode(McBopomofo::InputMode mode) { inputMode_ = mode; }
 
 std::unique_ptr<InputState> KeyHandler::setKeyboardLayout(
     KeyboardLayout layout) {
-  const bool hadReading = !reading_.isEmpty();
-  reading_.setKeyboardLayout(layout);
-  const bool readingDiscarded = hadReading && reading_.isEmpty();
+  const bool hadReading = !composition_.readingState().isEmpty;
+  composition_.setKeyboardLayout(layout);
+  const bool readingDiscarded =
+      hadReading && composition_.readingState().isEmpty;
   return readingDiscarded ? buildStateWithoutReading() : nullptr;
 }
 
 void KeyHandler::setSelectPhraseAfterCursorAsCandidate(bool flag) {
-  selectPhraseAfterCursorAsCandidate_ = flag;
+  composition_.setSelectsAfterCursor(flag);
 }
 
 void KeyHandler::setMoveCursorAfterSelection(bool flag) {
@@ -878,7 +766,7 @@ void KeyHandler::setCandidateUsageOrderEnabled(bool enabled) {
 }
 
 void KeyHandler::setCandidateUsagePath(const std::filesystem::path& path) {
-  candidateUsage_.setPath(path);
+  composition_.setUsagePath(path);
 }
 
 void KeyHandler::setRepeatedPunctuationToSelectCandidateEnabled(bool enabled) {
@@ -891,6 +779,7 @@ void KeyHandler::setChooseCandidateUsingSpace(bool enabled) {
 
 void KeyHandler::setBopomofoFontAnnotationSupportEnabled(bool enabled) {
   bopomofoFontAnnotationSupportEnabled_ = enabled;
+  composition_.setFontAnnotationEnabled(enabled);
 }
 
 void KeyHandler::setChineseConversionEnabled(bool enabled) {
@@ -906,107 +795,26 @@ bool KeyHandler::handleAssociatedPhrases(InputStates::Inputting* state,
                                          StateCallback stateCallback,
                                          ErrorCallback errorCallback,
                                          bool autoTriggered) {
-  size_t cursor = grid_.cursor();
+  const size_t cursor = composition_.cursor();
 
-  // We need to find the node *before* the cursor, so cursor must be >= 1.
+  // We need to find the word *before* the cursor, so cursor must be >= 1.
   if (cursor < 1) {
     errorCallback();
     return true;
   }
-  auto* inputting = state;
-  if (inputting != nullptr) {
-    // Find the selected node *before* the cursor.
-    size_t prefixCursorIndex = cursor - 1;
-
-    size_t endCursorIndex = 0;
-    auto nodePtrIt = latestWalk_.findNodeAt(prefixCursorIndex, &endCursorIndex);
-    if (nodePtrIt == latestWalk_.nodes().cend() || endCursorIndex == 0) {
-      // Shouldn't happen.
-      errorCallback();
-      return true;
-    }
-
-    // Validate that the value's codepoint count is the same as the number
-    // of readings. This is a strict requirement for the associated phrases.
-    std::vector<std::string> codepoints = Split(nodePtrIt->value);
-    std::vector<std::string> readings =
-        AssociatedPhrasesV2::SplitReadings(nodePtrIt->reading);
-    if (codepoints.size() != readings.size()) {
-      errorCallback();
-      return true;
-    }
-
-    if (endCursorIndex < readings.size()) {
-      // Shouldn't happen.
-      errorCallback();
-      return true;
-    }
-
-    // Try to find the longest associated phrase prefix. Suppose we have
-    // a walk A-B-CD-EFGH and the cursor is between EFG and H. Our job is
-    // to try the prefixes EFG, EF, and G to see which one yields a list
-    // of possible associated phrases.
-    //
-    //             grid_->cursor()
-    //                 |
-    //                 v
-    //     A-B-C-D-|EFG|H|
-    //             ^     ^
-    //             |     |
-    //             |    endCursorIndex
-    //           startCursorIndex
-    //
-    // In this case, the max prefix length is 3. This works because our
-    // association phrases mechanism require that the node's codepoint
-    // length and reading length (i.e. the spanning length) must be equal.
-    //
-    // And say if the prefix "FG" has associated phrases FGPQ, FGRST, and
-    // the user later chooses FGRST, we will first override the FG node
-    // again, essentially breaking that from E and H (the vertical bar
-    // represents the cursor):
-    //
-    //     A-B-C-D-E'-FG|-H'
-    //
-    // And then we add the readings for the RST to the grid, and override
-    // the grid at the cursor position with the value FGRST (and its
-    // corresponding reading) again, so that the process is complete:
-    //
-    //     A-B-C-D-E'-FGRST|-H'
-    //
-    // Notice that after breaking FG from EFGH, the values E and H may
-    // change due to a new walk, hence the notation E' and H'. We address
-    // issue in pinNodeWithAssociatedPhrase() by making sure that the nodes
-    // will be overridden with the values E and H.
-    size_t startCursorIndex = endCursorIndex - readings.size();
-    size_t prefixLength = cursor - startCursorIndex;
-    size_t maxPrefixLength = prefixLength;
-    for (; prefixLength > 0; --prefixLength) {
-      size_t startIndex = maxPrefixLength - prefixLength;
-      auto cpBegin = codepoints.cbegin();
-      auto cpEnd = codepoints.cbegin();
-      std::advance(cpBegin, startIndex);
-      std::advance(cpEnd, maxPrefixLength);
-      auto cpSlice = std::vector<std::string>(cpBegin, cpEnd);
-
-      auto rdBegin = readings.cbegin();
-      auto rdEnd = readings.cbegin();
-      std::advance(rdBegin, startIndex);
-      std::advance(rdEnd, maxPrefixLength);
-      auto rdSlice = std::vector<std::string>(rdBegin, rdEnd);
-
-      std::stringstream value;
-      for (const std::string& cp : cpSlice) {
-        value << cp;
-      }
-
-      auto associatedPhrasesState = buildAssociatedPhrasesState(
-          buildInputtingState(), prefixCursorIndex,
-          AssociatedPhrasesV2::CombineReadings(rdSlice), value.str(),
-          /*selectedCandidateIndex=*/0, autoTriggered);
-      if (associatedPhrasesState != nullptr) {
-        stateCallback(std::move(associatedPhrasesState));
+  if (state != nullptr) {
+    Composition::Prefix prefix;
+    switch (composition_.findPrefixBeforeCursor(prefix)) {
+      case kMcbNoWordBeforeCursor:
+        errorCallback();
         return true;
-      }
+      case kMcbPrefixFound:
+        stateCallback(buildAssociatedPhrasesState(
+            buildInputtingState(), prefix.position, prefix.reading,
+            prefix.value, /*selectedCandidateIndex=*/0, autoTriggered));
+        return true;
+      case kMcbNothingContinues:
+        break;
     }
   }
 
@@ -1021,78 +829,17 @@ bool KeyHandler::handleTabKey(bool isShiftPressed,
                               McBopomofo::InputState* state,
                               const StateCallback& stateCallback,
                               const ErrorCallback& errorCallback) {
-  if (reading_.isEmpty() && latestWalk_.nodes().empty()) {
+  if (composition_.isEmpty()) {
     return false;
   }
 
-  auto* inputting = dynamic_cast<InputStates::Inputting*>(state);
-
-  if (inputting == nullptr) {
+  if (dynamic_cast<InputStates::Inputting*>(state) == nullptr ||
+      !composition_.readingState().isEmpty ||
+      !composition_.cycleCandidate(isShiftPressed, ordersCandidatesByUsage())) {
     errorCallback();
     return true;
   }
 
-  if (!reading_.isEmpty()) {
-    errorCallback();
-    return true;
-  }
-
-  const auto candidates =
-      buildChoosingCandidateState(inputting, grid_.cursor())->candidates;
-  if (candidates.empty()) {
-    errorCallback();
-    return true;
-  }
-
-  auto nodeIter = latestWalk_.findNodeAt(actualCandidateCursorIndex());
-  if (nodeIter == latestWalk_.nodes().cend()) {
-    // Shouldn't happen.
-    errorCallback();
-    return true;
-  }
-  const Walk::Node& currentNode = *nodeIter;
-
-  size_t currentIndex = 0;
-  if (!currentNode.isOverridden) {
-    // If the user never selects a candidate for the node, we start from the
-    // first candidate, so the user has a chance to use the unigram with two or
-    // more characters when type the tab key for the first time.
-    //
-    // In other words, if a user type two BPMF readings, but the score of seeing
-    // them as two unigrams is higher than a phrase with two characters, the
-    // user can just use the longer phrase by typing the tab key.
-    if (candidates[0].reading == currentNode.reading &&
-        candidates[0].value == currentNode.value) {
-      // If the first candidate is the value of the current node, we use next
-      // one.
-      if (isShiftPressed) {
-        currentIndex = candidates.size() - 1;
-      } else {
-        currentIndex = 1;
-      }
-    }
-  } else {
-    for (const auto& candidate : candidates) {
-      if (candidate.reading == currentNode.reading &&
-          candidate.value == currentNode.value) {
-        if (isShiftPressed) {
-          currentIndex == 0 ? currentIndex = candidates.size() - 1
-                            : currentIndex--;
-        } else {
-          currentIndex++;
-        }
-        break;
-      }
-      currentIndex++;
-    }
-  }
-
-  if (currentIndex >= candidates.size()) {
-    currentIndex = 0;
-  }
-
-  pinNode(grid_.cursor(), candidates[currentIndex],
-          /*useMoveCursorAfterSelectionSetting=*/false);
   stateCallback(buildInputtingState());
   return true;
 }
@@ -1104,13 +851,13 @@ bool KeyHandler::handleCursorKeys(Key key, McBopomofo::InputState* state,
       dynamic_cast<InputStates::Marking*>(state) == nullptr) {
     return false;
   }
-  size_t markBeginCursorIndex = grid_.cursor();
+  size_t markBeginCursorIndex = composition_.cursor();
   auto* marking = dynamic_cast<InputStates::Marking*>(state);
   if (marking != nullptr) {
     markBeginCursorIndex = marking->markStartGridCursorIndex;
   }
 
-  if (!reading_.isEmpty()) {
+  if (!composition_.readingState().isEmpty) {
     errorCallback();
     stateCallback(buildInputtingState());
     return true;
@@ -1119,24 +866,16 @@ bool KeyHandler::handleCursorKeys(Key key, McBopomofo::InputState* state,
   bool isValidMove = false;
   switch (key.name) {
     case Key::KeyName::LEFT:
-      if (grid_.cursor() > 0) {
-        grid_.setCursor(grid_.cursor() - 1);
-        isValidMove = true;
-      }
+      isValidMove = composition_.moveCursor(kMcbCursorLeft);
       break;
     case Key::KeyName::RIGHT:
-      if (grid_.cursor() < grid_.length()) {
-        grid_.setCursor(grid_.cursor() + 1);
-        isValidMove = true;
-      }
+      isValidMove = composition_.moveCursor(kMcbCursorRight);
       break;
     case Key::KeyName::HOME:
-      grid_.setCursor(0);
-      isValidMove = true;
+      isValidMove = composition_.moveCursor(kMcbCursorHome);
       break;
     case Key::KeyName::END:
-      grid_.setCursor(grid_.length());
-      isValidMove = true;
+      isValidMove = composition_.moveCursor(kMcbCursorEnd);
       break;
     default:
       // Ignored.
@@ -1147,7 +886,7 @@ bool KeyHandler::handleCursorKeys(Key key, McBopomofo::InputState* state,
     errorCallback();
   }
 
-  if (key.shiftPressed && grid_.cursor() != markBeginCursorIndex) {
+  if (key.shiftPressed && composition_.cursor() != markBeginCursorIndex) {
     stateCallback(buildMarkingState(markBeginCursorIndex));
   } else {
     stateCallback(buildInputtingState());
@@ -1162,34 +901,32 @@ bool KeyHandler::handleDeleteKeys(Key key, McBopomofo::InputState* state,
     return false;
   }
 
-  if (reading_.hasToneMarkerOnly()) {
-    reading_.clear();
-  } else if (reading_.isEmpty()) {
+  const McbReadingState reading = composition_.readingState();
+  if (reading.hasToneOnly) {
+    composition_.clearReading();
+  } else if (reading.isEmpty) {
     bool isValidDelete = false;
 
-    if (key.ascii == Key::BACKSPACE && grid_.cursor() > 0) {
-      grid_.deleteReadingBeforeCursor();
-      isValidDelete = true;
-    } else if (key.ascii == Key::DELETE && grid_.cursor() < grid_.length()) {
-      grid_.deleteReadingAfterCursor();
-      isValidDelete = true;
+    if (key.ascii == Key::BACKSPACE) {
+      isValidDelete = composition_.deleteReading(kMcbDeleteBeforeCursor);
+    } else if (key.ascii == Key::DELETE) {
+      isValidDelete = composition_.deleteReading(kMcbDeleteAfterCursor);
     }
     if (!isValidDelete) {
       errorCallback();
       stateCallback(buildInputtingState());
       return true;
     }
-    walk();
   } else {
     if (key.ascii == Key::BACKSPACE) {
-      reading_.backspace();
+      composition_.backspaceReading();
     } else {
       // Del not supported when bopomofo reading is active.
       errorCallback();
     }
   }
 
-  if (reading_.isEmpty() && grid_.length() == 0) {
+  if (composition_.isEmpty()) {
     // Cancel the previous input state if everything is empty now.
     stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
   } else {
@@ -1206,40 +943,28 @@ bool KeyHandler::handlePunctuation(const std::string& punctuationUnigramKey,
     return false;
   }
 
-  if (repeatedPunctuationToSelectCandidateEnabled_) {
-    size_t prefixCursorIndex = grid_.cursor();
-    size_t actualPrefixCursorIndex =
-        prefixCursorIndex > 0 ? prefixCursorIndex - 1 : 0;
-    auto nodeIter = latestWalk_.findNodeAt(actualPrefixCursorIndex);
-    if (nodeIter != latestWalk_.nodes().cend()) {
-      if (nodeIter->reading == punctuationUnigramKey) {
-        auto candidates = grid_.candidatesAt(actualPrefixCursorIndex);
-        if (candidates.size() > 1) {
-          if (selectPhraseAfterCursorAsCandidate_) {
-            grid_.setCursor(actualPrefixCursorIndex);
-          }
-          handleTabKey(false, state, stateCallback, errorCallback);
-          grid_.setCursor(prefixCursorIndex);
-          stateCallback(buildInputtingState());
-          return true;
-        }
-      }
-    }
+  if (repeatedPunctuationToSelectCandidateEnabled_ &&
+      composition_.hasAlternativesBeforeCursor(punctuationUnigramKey)) {
+    const size_t cursor = composition_.cursor();
+    composition_.stepBackToCandidates();
+    handleTabKey(false, state, stateCallback, errorCallback);
+    composition_.setCursor(cursor);
+    stateCallback(buildInputtingState());
+    return true;
   }
 
-  if (!reading_.isEmpty()) {
+  if (!composition_.readingState().isEmpty) {
     errorCallback();
     stateCallback(buildInputtingState());
     return true;
   }
 
-  grid_.insertReading(punctuationUnigramKey);
-  walk();
+  composition_.insert(punctuationUnigramKey);
 
   if (inputMode_ == McBopomofo::InputMode::PlainBopomofo) {
     auto inputting = buildInputtingState();
     auto choosingCandidate =
-        buildChoosingCandidateState(inputting.get(), grid_.cursor());
+        buildChoosingCandidateState(inputting.get(), composition_.cursor());
     if (choosingCandidate->candidates.size() == 1) {
       reset();
       std::string value = choosingCandidate->candidates[0].value;
@@ -1251,7 +976,7 @@ bool KeyHandler::handlePunctuation(const std::string& punctuationUnigramKey,
   } else {
     auto inputting = buildInputtingState();
     if (!repeatedPunctuationToSelectCandidateEnabled_ &&
-        grid_.cursor() == grid_.length()) {
+        composition_.cursor() == composition_.length()) {
       auto committing = std::make_unique<InputStates::Committing>(
           inputting->composingBuffer);
       reset();
@@ -1294,181 +1019,21 @@ bool KeyHandler::handleIcuTransformInput(
 
 #pragma endregion Key_Handling
 
-#pragma region Output
+#pragma region Build_States
 
-std::string KeyHandler::getHTMLRubyText() {
-  std::string composed;
-  for (const auto& node : latestWalk_.nodes()) {
-    std::string key = node.reading;
-    std::replace(key.begin(), key.end(), kJoinSeparator[0], kSpaceSeparator[0]);
-    std::string value = node.value;
-
-    // If a key starts with underscore, it is usually for a punctuation or a
-    // symbol but not a Bopomofo reading, so we just ignore such case.
-    if (key.rfind(std::string("_"), 0) == 0) {
-      composed += value;
-    } else {
-      composed += "<ruby>";
-      composed += value;
-      composed += "<rp>(</rp><rt>" + key + "</rt><rp>)</rp>";
-      composed += "</ruby>";
-    }
-  }
-  return composed;
-}
-
-std::string KeyHandler::getHanyuPinyin() {
-  std::string composed;
-  for (const auto& node : latestWalk_.nodes()) {
-    std::string key = node.reading;
-    std::string value = node.value;
-
-    // If a key starts with underscore, it is usually for a punctuation or a
-    // symbol but not a Bopomofo reading, so we just ignore such case.
-    if (key.rfind(std::string("_"), 0) == 0) {
-      composed += value;
-    } else {
-      mcb_bopomofo_to_pinyin(ToSlice(key), AppendTo(composed));
-    }
-  }
-  return composed;
-}
-
-std::string KeyHandler::getTaiwanBraille(BrailleNotation notation) {
-  std::string composed;
-  for (const auto& node : latestWalk_.nodes()) {
-    std::string text = node.reading;
-
-    // Punctuation and symbols use private unigram keys; convert their surface
-    // value instead of the synthetic reading key.
-    if (text.rfind(std::string("_"), 0) == 0) {
-      text = node.value;
-    } else {
-      text.erase(std::remove(text.begin(), text.end(), kJoinSeparator[0]),
-                 text.end());
-    }
-
-    mcb_bopomofo_to_braille(ToSlice(text), notation == BrailleNotation::Ascii,
-                            AppendTo(composed));
-  }
-  return composed;
-}
-
-KeyHandler::ComposedString KeyHandler::getComposedString(size_t builderCursor) {
-  // To construct an Inputting state, we need to first retrieve the entire
-  // composing buffer from the current grid, then split the composed string
-  // into head and tail, so that we can insert the current reading (if
-  // not-empty) between them.
-  //
-  // We'll also need to compute the UTF-8 cursor index. The idea here is we
-  // use a "running" index_ that will eventually catch the cursor index_ in the
-  // builder. The tricky part is that if the spanning length of the node that
-  // the cursor is at does not agree with the actual codepoint count of the
-  // node's value, we'll need to move the cursor at the end of the node to
-  // avoid confusions.
-
-  size_t runningCursor = 0;  // spanning-length-based, like the builder cursor
-
-  std::string composed;
-  size_t composedCursor =
-      0;  // UTF-8 (so "byte") cursor per fcitx5 requirement.
+std::unique_ptr<InputStates::Inputting> KeyHandler::buildInputtingState() {
+  const Composition::Text composed = composition_.text();
 
   std::string tooltip;
-
-  bool bpmfAnnotationUsed = false;
-  bool annotationsHasVariants = false;
-  bool annotationsHasPUAs = false;
-
-  for (const auto& node : latestWalk_.nodes()) {
-    std::string value = node.value;
-    size_t composedValueLength = value.length();
-
-    bool hasAnnotationsInCurrentNode = false;
-    VariantAnnotator::CombinedResult bopomofoAnnotation;
-    if (bopomofoFontAnnotationSupportEnabled_ && variantAnnotator_ != nullptr) {
-      size_t valueCodePointCount = CodePointCount(value);
-      if (valueCodePointCount != node.length) {
-        composed += value;
-      } else {
-        std::vector<std::string> characters = Split(value);
-        std::vector<std::string> readings =
-            AssociatedPhrasesV2::SplitReadings(node.reading);
-
-        // Let's be safe and check the invariant once again.
-        if (characters.size() != readings.size()) {
-          composed += value;
-        } else {
-          bopomofoAnnotation =
-              variantAnnotator_->annotate(characters, readings);
-          hasAnnotationsInCurrentNode = true;
-          bpmfAnnotationUsed = true;
-          annotationsHasVariants |= bopomofoAnnotation.hasVariantSelectors;
-          annotationsHasPUAs |= bopomofoAnnotation.hasPUACodePoints;
-
-          composedValueLength = bopomofoAnnotation.annotatedString.length();
-          composed += bopomofoAnnotation.annotatedString;
-        }
-      }
-    } else {
-      composed += value;
-    }
-
-    // No work if runningCursor has already caught up with builderCursor.
-    if (runningCursor == builderCursor) {
-      continue;
-    }
-    size_t readingLength = node.length;
-
-    // Simple case: if the running cursor is behind, add the spanning length.
-    if (runningCursor + readingLength <= builderCursor) {
-      composedCursor += composedValueLength;
-      runningCursor += readingLength;
-      continue;
-    }
-
-    // The builder cursor is in the middle of the node.
-    size_t distance = builderCursor - runningCursor;
-    size_t valueCodePointCount = CodePointCount(value);
-
-    // The actual partial value's code point length is the shorter of the
-    // distance and the value's code point count.
-    size_t cpLen = std::min(distance, valueCodePointCount);
-    std::string actualValue = SubstringToCodePoints(value, cpLen);
-
-    if (hasAnnotationsInCurrentNode) {
-      // We'll need the length of the annotated string up to the point where
-      // this "partial" string has been annotated.
-      composedValueLength = bopomofoAnnotation.accumulatedStringLength[cpLen];
-    } else {
-      composedValueLength = actualValue.length();
-    }
-
-    composedCursor += composedValueLength;
-    runningCursor += distance;
-
-    // Create a tooltip to warn the user that their cursor is between two
-    // readings (syllables) either because the composed string's code point
-    // count is shorter than the number of readings (in such cases the cursor
-    // may move within the same code point more than once) or because the
-    // composed string's code point count is longer than the number of
-    // readings (in such cases a cursor movement may skip over more than one
-    // code point in the composed string).
-    if (valueCodePointCount != readingLength) {
-      // builderCursor is guaranteed to be > 0. If it was 0, we wouldn't even
-      // reach here due to runningCursor having already "caught up" with
-      // builderCursor. It is also guaranteed to be less than the size of the
-      // builder's readings for the same reason: runningCursor would have
-      // already caught up.
-      const std::vector<std::string> readings = grid_.readings();
-      tooltip = localizedStrings_->cursorIsBetweenSyllables(
-          readings[builderCursor - 1], readings[builderCursor]);
-    }
+  if (composed.betweenReadings) {
+    tooltip = localizedStrings_->cursorIsBetweenSyllables(
+        composed.betweenReadings->first, composed.betweenReadings->second);
   }
-
-  if (bpmfAnnotationUsed) {
+  if (composed.annotation) {
     std::string annotationTooltip =
         localizedStrings_->bopomofoFontAnnotationModeTooltip(
-            annotationsHasVariants, annotationsHasPUAs);
+            composed.annotation->hasVariantSelector,
+            composed.annotation->hasPua);
     if (tooltip.empty()) {
       tooltip = annotationTooltip;
     } else {
@@ -1476,31 +1041,12 @@ KeyHandler::ComposedString KeyHandler::getComposedString(size_t builderCursor) {
     }
   }
 
-  std::string head = composed.substr(0, composedCursor);
-  std::string tail =
-      composed.substr(composedCursor, composed.length() - composedCursor);
-  return KeyHandler::ComposedString{head, tail, tooltip};
-}
-
-#pragma endregion Output
-
-#pragma region Build_States
-
-std::unique_ptr<InputStates::Inputting> KeyHandler::buildInputtingState() {
-  auto composedString = getComposedString(grid_.cursor());
-
-  std::string head = composedString.head;
-  std::string reading = reading_.composedString();
-  std::string tail = composedString.tail;
-
-  std::string composingBuffer = head + reading + tail;
-  size_t cursorIndex = head.length() + reading.length();
-  return std::make_unique<InputStates::Inputting>(composingBuffer, cursorIndex,
-                                                  composedString.tooltip);
+  return std::make_unique<InputStates::Inputting>(composed.text,
+                                                  composed.cursor, tooltip);
 }
 
 std::unique_ptr<InputState> KeyHandler::buildStateWithoutReading() {
-  if (grid_.length() == 0) {
+  if (composition_.length() == 0) {
     return std::make_unique<InputStates::EmptyIgnoringPrevious>();
   }
   return buildInputtingState();
@@ -1509,102 +1055,40 @@ std::unique_ptr<InputState> KeyHandler::buildStateWithoutReading() {
 std::unique_ptr<InputStates::ChoosingCandidate>
 KeyHandler::buildChoosingCandidateState(InputStates::NotEmpty* nonEmptyState,
                                         size_t originalCursor) {
-  auto candidates = grid_.candidatesAt(actualCandidateCursorIndex());
-  std::vector<InputStates::ChoosingCandidate::Candidate> stateCandidates;
-
-  struct Ranked {
-    const ReadingGrid::Candidate* candidate;
-    size_t length;
-    size_t weight;
-  };
-  std::vector<Ranked> ranked;
-  const bool useUsage = candidateUsageOrderEnabled_ &&
-                        inputMode_ == McBopomofo::InputMode::McBopomofo;
-  for (const auto& c : candidates) {
-    ranked.push_back(
-        {&c, AssociatedPhrasesV2::SplitReadings(c.reading).size(),
-         useUsage ? candidateUsage_.weight(c.reading, UsageValue(c)) : 0});
-  }
-  if (useUsage) {
-    // Candidates are already sorted by length. Keep that, and keep the
-    // dictionary order among equally used candidates.
-    std::stable_sort(ranked.begin(), ranked.end(),
-                     [](const Ranked& a, const Ranked& b) {
-                       return a.length != b.length ? a.length > b.length
-                                                   : a.weight > b.weight;
-                     });
-  }
-  for (const auto& r : ranked) {
-    stateCandidates.emplace_back(r.candidate->reading, r.candidate->value,
-                                 r.candidate->rawValue);
-  }
-
   return std::make_unique<InputStates::ChoosingCandidate>(
       nonEmptyState->composingBuffer, nonEmptyState->cursorIndex,
-      originalCursor, std::move(stateCandidates));
+      originalCursor, composition_.candidates(ordersCandidatesByUsage()));
 }
 
 std::unique_ptr<InputStates::Marking> KeyHandler::buildMarkingState(
     size_t beginCursorIndex) {
-  // We simply build two composed strings and use the delta between the
-  // shorter and the longer one as the marked text.
-  ComposedString from = getComposedString(beginCursorIndex);
-  ComposedString to = getComposedString(grid_.cursor());
-  size_t composedStringCursorIndex = to.head.length();
-  std::string composed = to.head + to.tail;
-  size_t fromIndex = beginCursorIndex;
-  size_t toIndex = grid_.cursor();
+  const Composition::Marking marking = composition_.marking(beginCursorIndex);
 
-  if (beginCursorIndex > grid_.cursor()) {
-    std::swap(from, to);
-    std::swap(fromIndex, toIndex);
-  }
-
-  // Now from is shorter and to is longer. The marked text is just the delta.
-  std::string head = from.head;
-  std::string marked =
-      std::string(to.head.begin() + static_cast<ptrdiff_t>(from.head.length()),
-                  to.head.end());
-  std::string tail = to.tail;
-
-  // Collect the readings.
-  const std::vector<std::string> gridReadings = grid_.readings();
-  auto readingBegin = gridReadings.begin();
-  std::vector<std::string> readings(
-      readingBegin + static_cast<ptrdiff_t>(fromIndex),
-      readingBegin + static_cast<ptrdiff_t>(toIndex));
-  std::string readingUiText;  // What the user sees.
-  std::string readingValue;   // What is used for adding a user phrase.
-  for (auto it = readings.begin(); it != readings.end(); ++it) {
-    readingValue += *it;
-    readingUiText += *it;
-    if (it + 1 != readings.end()) {
-      readingValue += kJoinSeparator;
-      readingUiText += " ";
-    }
-  }
-
-  bool isValid = false;
   std::string status;
-  // Validate the marking.
-  if (bopomofoFontAnnotationSupportEnabled_) {
-    status = localizedStrings_->markingNotAvailableInFontAnnotationMode();
-  } else if (readings.size() < kMinValidMarkingReadingCount) {
-    status = localizedStrings_->syllablesRequired(kMinValidMarkingReadingCount);
-  } else if (readings.size() > kMaxValidMarkingReadingCount) {
-    status = localizedStrings_->syllablesMaximum(kMaxValidMarkingReadingCount);
-  } else if (MarkedPhraseExists(lm_, readingValue, marked)) {
-    status = localizedStrings_->phraseAlreadyExists();
-  } else {
-    status = localizedStrings_->pressEnterToAddThePhrase();
-    isValid = true;
+  switch (marking.status) {
+    case kMcbMarkingUnavailableWithFontAnnotation:
+      status = localizedStrings_->markingNotAvailableInFontAnnotationMode();
+      break;
+    case kMcbMarkingTooShort:
+      status = localizedStrings_->syllablesRequired(marking.readingLimit);
+      break;
+    case kMcbMarkingTooLong:
+      status = localizedStrings_->syllablesMaximum(marking.readingLimit);
+      break;
+    case kMcbMarkingAlreadyExists:
+      status = localizedStrings_->phraseAlreadyExists();
+      break;
+    case kMcbMarkingAddable:
+      status = localizedStrings_->pressEnterToAddThePhrase();
+      break;
   }
 
   std::string tooltip = localizedStrings_->markedWithSyllablesAndStatus(
-      marked, readingUiText, status);
+      marking.marked, marking.spokenReading, status);
   return std::make_unique<InputStates::Marking>(
-      composed, composedStringCursorIndex, tooltip, beginCursorIndex, head,
-      marked, tail, readingValue, isValid);
+      marking.text, marking.cursor, tooltip, beginCursorIndex, marking.head,
+      marking.marked, marking.tail, marking.reading,
+      marking.status == kMcbMarkingAddable);
 }
 
 std::unique_ptr<InputStates::AssociatedPhrases>
@@ -1613,23 +1097,14 @@ KeyHandler::buildAssociatedPhrasesState(
     size_t prefixCursorIndex, std::string prefixCombinedReading,
     std::string prefixValue, size_t selectedCandidateIndex,
     bool autoTriggered) {
-  std::vector<std::string> splitReadings =
-      AssociatedPhrasesV2::SplitReadings(prefixCombinedReading);
-  std::vector<AssociatedPhrasesV2::Phrase> phrases =
-      lm_->findAssociatedPhrasesV2(prefixValue, splitReadings);
-
-  if (!phrases.empty()) {
-    std::vector<InputStates::ChoosingCandidate::Candidate> cs;
-    for (const auto& phrase : phrases) {
-      // The candidates should contain the prefix.
-      cs.emplace_back(phrase.combinedReading(), phrase.value, phrase.value);
-    }
-
-    return std::make_unique<InputStates::AssociatedPhrases>(
-        std::move(previousState), prefixCursorIndex, prefixCombinedReading,
-        prefixValue, selectedCandidateIndex, cs, autoTriggered);
+  const auto candidates =
+      composition_.completions(prefixCombinedReading, prefixValue);
+  if (candidates.empty()) {
+    return nullptr;
   }
-  return nullptr;
+  return std::make_unique<InputStates::AssociatedPhrases>(
+      std::move(previousState), prefixCursorIndex, prefixCombinedReading,
+      prefixValue, selectedCandidateIndex, candidates, autoTriggered);
 }
 
 std::unique_ptr<InputStates::AssociatedPhrases>
@@ -1646,214 +1121,35 @@ KeyHandler::buildAssociatedPhrasesStateFromCandidateChoosingState(
 std::unique_ptr<InputStates::AssociatedPhrasesPlain>
 KeyHandler::buildAssociatedPhrasesPlainState(const std::string& reading,
                                              const std::string& value) {
-  std::vector<std::string> splitReadings =
-      AssociatedPhrasesV2::SplitReadings(reading);
-  std::vector<McBopomofo::AssociatedPhrasesV2::Phrase> phrases =
-      lm_->findAssociatedPhrasesV2(value, splitReadings);
-  if (phrases.empty()) {
+  const auto candidates = composition_.completionEndings(reading, value);
+  if (candidates.empty()) {
     return nullptr;
   }
-
-  std::vector<InputStates::ChoosingCandidate::Candidate> cs;
-  for (const auto& phrase : phrases) {
-    // Chop the prefix of AssociatedPhrasesV2::Phrase's readings.
-    auto pri = phrase.readings.cbegin();
-    auto pre = phrase.readings.cend();
-    for (auto sri = splitReadings.cbegin(), sre = splitReadings.cend();
-         sri != sre; ++sri) {
-      if (pri != pre) {
-        ++pri;
-      }
-    }
-    if (pri == pre) {
-      // Shouldn't happen.
-      continue;
-    }
-    std::string combinedReadingWithoutPrefix =
-        AssociatedPhrasesV2::CombineReadings(
-            std::vector<std::string>(pri, pre));
-
-    // Ditto for the value.
-    std::string valueWithoutPrefix = phrase.value.substr(value.length());
-
-    cs.emplace_back(combinedReadingWithoutPrefix, valueWithoutPrefix,
-                    valueWithoutPrefix);
-  }
-
-  if (!cs.empty()) {
-    return std::make_unique<InputStates::AssociatedPhrasesPlain>(cs);
-  }
-  return nullptr;
+  return std::make_unique<InputStates::AssociatedPhrasesPlain>(candidates);
 }
 
 // Dictionary services removed.
 
 size_t KeyHandler::actualCandidateCursorIndex() {
-  return computeActualCandidateCursorIndex(grid_.cursor());
+  return computeActualCandidateCursorIndex(composition_.cursor());
 }
 
 size_t KeyHandler::computeActualCandidateCursorIndex(size_t index) {
-  if (index > grid_.length()) {
-    return grid_.length() > 0 ? grid_.length() - 1 : 0;
-  }
-
-  // If the index is at the end, always return index - 1. Even though
-  // ReadingGrid already handles this edge case, we want to use this value
-  // consistently. UserOverrideModel also requires the index to be this
-  // correct value.
-  if (index == grid_.length() && index > 0) {
-    return index - 1;
-  }
-
-  // ReadingGrid already makes the assumption that the index is always *at*
-  // the reading location, and when selectPhraseAfterCursorAsCandidate_ is true
-  // we don't need to do anything. Rather, it's when the flag is false (the
-  // default value), that we want to decrement the index by one.
-  if (!selectPhraseAfterCursorAsCandidate_ && index > 0) {
-    return index - 1;
-  }
-
-  return index;
+  return composition_.candidatePosition(index);
 }
 
-size_t KeyHandler::candidateCursorIndex() {
-  size_t cursor = grid_.cursor();
-  return cursor;
-}
+size_t KeyHandler::candidateCursorIndex() { return composition_.cursor(); }
 
 void KeyHandler::setCandidateCursorIndex(size_t newCursor) {
-  newCursor = std::min(newCursor, grid_.length());
-  grid_.setCursor(newCursor);
+  composition_.setCursor(newCursor);
+}
+
+bool KeyHandler::ordersCandidatesByUsage() const {
+  return candidateUsageOrderEnabled_ &&
+         inputMode_ == McBopomofo::InputMode::McBopomofo;
 }
 
 #pragma endregion Build_States
-
-void KeyHandler::pinNode(
-    size_t originalCursor,
-    const InputStates::ChoosingCandidate::Candidate& candidate,
-    bool useMoveCursorAfterSelectionSetting) {
-  const Walk prevWalk = latestWalk_;
-
-  size_t actualCursor = actualCandidateCursorIndex();
-  ReadingGrid::Candidate gridCandidate{candidate.reading, candidate.value, ""};
-  if (!grid_.overrideCandidate(actualCursor, gridCandidate)) {
-    return;
-  }
-
-  walk();
-
-  // Update the user override model if warranted.
-  size_t accumulatedCursor = 0;
-  auto nodeIter = latestWalk_.findNodeAt(actualCursor, &accumulatedCursor);
-  if (nodeIter == latestWalk_.nodes().cend()) {
-    return;
-  }
-
-  if (nodeIter->score > kNoOverrideThreshold) {
-    userOverrideModel_.observe(prevWalk, latestWalk_, actualCursor,
-                               GetEpochNowInSeconds());
-  }
-
-  if (useMoveCursorAfterSelectionSetting && moveCursorAfterSelection_) {
-    grid_.setCursor(accumulatedCursor);
-  } else {
-    grid_.setCursor(originalCursor);
-  }
-}
-
-void KeyHandler::pinNodeWithAssociatedPhrase(
-    size_t prefixCursorIndex, const std::string& prefixReading,
-    const std::string& prefixValue, const std::string& associatedPhraseReading,
-    const std::string& associatedPhraseValue) {
-  if (grid_.length() == 0) {
-    return;
-  }
-
-  // Unlike actualCandidateCursorIndex() which takes the Hanyin/MS IME cursor
-  // modes into consideration, prefixCursorIndex is *already* the actual node
-  // position in the grid. The only boundary condition is when prefixCursorIndex
-  // is at the end. That's when we should decrement by one.
-  size_t actualPrefixCursorIndex = (prefixCursorIndex == grid_.length())
-                                       ? prefixCursorIndex - 1
-                                       : prefixCursorIndex;
-  // First of all, let's find the target node where the prefix is found. The
-  // node may not be exactly the same as the prefix.
-  size_t accumulatedCursor = 0;
-  auto nodeIter =
-      latestWalk_.findNodeAt(actualPrefixCursorIndex, &accumulatedCursor);
-
-  // Should not happen. The end location must be >= the node's spanning length.
-  if (accumulatedCursor < nodeIter->length) {
-    return;
-  }
-
-  // Let's do a split override. If a node is now ABCD, let's make four overrides
-  // A-B-C-D, essentially splitting the node. Why? Because we're inserting an
-  // associated phrase. Say the phrase is BCEF with the prefix BC. If we don't
-  // do the override, the nodes that represent A and D may not carry the same
-  // values after the next walk, since the underlying reading is now a-bcef-d
-  // and that does not necessary guarantee that A and D will be there.
-  std::vector<std::string> originalNodeValues = Split(nodeIter->value);
-  if (originalNodeValues.size() == nodeIter->length) {
-    // Only performs this if the condition is satisfied.
-    size_t overrideIndex = accumulatedCursor - nodeIter->length;
-    for (const auto& value : originalNodeValues) {
-      grid_.overrideCandidate(overrideIndex, value);
-      ++overrideIndex;
-    }
-  }
-
-  // Now, we override the prefix candidate again. This provides us with
-  // information for how many more we need to fill in to complete the
-  // associated phrase.
-  ReadingGrid::Candidate prefixCandidate{prefixReading, prefixValue, ""};
-  if (!grid_.overrideCandidate(actualPrefixCursorIndex, prefixCandidate)) {
-    return;
-  }
-  walk();
-
-  // Now we've set ourselves up. Because associated phrases require the strict
-  // one-reading-for-one-value rule, we can comfortably count how many readings
-  // we'll need to insert. First, let's move to the end of the newly overridden
-  // phrase.
-  nodeIter =
-      latestWalk_.findNodeAt(actualPrefixCursorIndex, &accumulatedCursor);
-  grid_.setCursor(accumulatedCursor);
-
-  // Compute how many more reading do we have to insert.
-  std::vector<std::string> associatedPhraseValues =
-      McBopomofo::Split(associatedPhraseValue);
-
-  size_t nodeSpanningLength = nodeIter->length;
-  std::vector<std::string> splitReadings =
-      AssociatedPhrasesV2::SplitReadings(associatedPhraseReading);
-  size_t splitReadingsSize = splitReadings.size();
-  if (nodeSpanningLength >= splitReadingsSize) {
-    // Shouldn't happen
-    return;
-  }
-
-  for (size_t i = nodeSpanningLength; i < splitReadingsSize; i++) {
-    grid_.insertReading(splitReadings[i]);
-    ++accumulatedCursor;
-    // For each node, we assign the value of the corresponding phrase.
-    // If the phrase is not found in the phrase database, we perform a fallback
-    // instead.
-    if (i < associatedPhraseValues.size()) {
-      grid_.overrideCandidate(accumulatedCursor, associatedPhraseValues[i]);
-    }
-    grid_.setCursor(accumulatedCursor);
-  }
-
-  // Finally, let's override with the full associated phrase's value.
-  if (!grid_.overrideCandidate(actualPrefixCursorIndex,
-                               associatedPhraseValue)) {
-    // Shouldn't happen
-  }
-
-  walk();
-  // Cursor is already at accumulatedCursor, so no more work here.
-}
 
 std::unique_ptr<InputStates::SelectingDictionary>
 KeyHandler::buildSelectingDictionaryState(
@@ -1863,7 +1159,5 @@ KeyHandler::buildSelectingDictionaryState(
       std::move(nonEmptyState), selectedPhrase, selectedIndex,
       dictionaryServices_.menuForPhrase(selectedPhrase));
 }
-
-void KeyHandler::walk() { latestWalk_ = grid_.walk(); }
 
 }  // namespace McBopomofo

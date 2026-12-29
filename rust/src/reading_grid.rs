@@ -25,7 +25,33 @@ pub enum OverrideKind {
     WithTopScore,
 }
 
-#[derive(Debug)]
+/// The reading of a word of several syllables.
+pub fn join_readings(readings: &[impl AsRef<str>]) -> String {
+    let readings: Vec<&str> = readings.iter().map(AsRef::as_ref).collect();
+    readings.join(SEPARATOR)
+}
+
+/// A `-` right after a single `_` belongs to the name of a symbol, as in
+/// `_punctuation_-`.
+pub fn split_readings(joined: &str) -> Vec<&str> {
+    if joined.is_empty() {
+        return Vec::new();
+    }
+    let mut readings = Vec::new();
+    let mut start = 0;
+    for (end, _) in joined.match_indices(SEPARATOR) {
+        let before = &joined[..end];
+        if before.ends_with('_') && !before.ends_with("__") {
+            continue;
+        }
+        readings.push(&joined[start..end]);
+        start = end + SEPARATOR.len();
+    }
+    readings.push(&joined[start..]);
+    readings
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct Candidate<'a> {
     pub reading: &'a str,
     pub value: &'a str,
@@ -176,6 +202,19 @@ impl ReadingGrid {
         true
     }
 
+    /// Offers one more word for the reading at `position` alone, unless it has
+    /// one with that value.
+    pub fn add_unigram(&mut self, position: usize, unigram: Unigram) {
+        if let Some(node) = self
+            .spans
+            .get_mut(position)
+            .and_then(|span| span.node_mut(1))
+            && node.unigrams.iter().all(|u| u.value != unigram.value)
+        {
+            node.unigrams.push(unigram);
+        }
+    }
+
     pub fn delete_before_cursor(&mut self, unigrams_of: impl FnMut(&str) -> Vec<Unigram>) -> bool {
         if self.cursor == 0 {
             return false;
@@ -218,7 +257,7 @@ impl ReadingGrid {
                 if self.spans[start].node(length).is_some() {
                     continue;
                 }
-                let reading = self.readings[start..start + length].join(SEPARATOR);
+                let reading = join_readings(&self.readings[start..start + length]);
                 let unigrams = unigrams_of(&reading);
                 if let Some(node) = Node::new(reading, unigrams) {
                     self.spans[start].set_node(length, node);

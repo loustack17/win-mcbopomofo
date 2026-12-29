@@ -51,12 +51,6 @@ constexpr char kPrimaryLMData[] = R"(
 ㄙㄜˋ-ㄍㄨˇ 渋谷 -6.78973993
 )";
 
-constexpr char kAssociatedPhrasesV2Data[] = R"(
-# format org.openvanilla.mcbopomofo.sorted
-名-ㄇㄧㄥˊ-下-ㄒㄧㄚˋ -5.7106
-名-ㄇㄧㄥˊ-不-ㄅㄨˊ-見-ㄐㄧㄢˋ-經-ㄐㄧㄥ-傳-ㄓㄨㄢˋ -5.9904
-)";
-
 constexpr char kUserPhrasesData[] = R"(
 茗 ㄇㄧㄥˊ
 丼 ㄉㄨㄥˋ
@@ -83,20 +77,6 @@ TEST(McBopomofoLMTest, PrimaryLanguageModel) {
   ASSERT_FALSE(unigrams.empty());
   EXPECT_EQ(unigrams[0].value, "名詞");
   EXPECT_LT(unigrams[0].score, 0);
-}
-
-TEST(McBopomofoLMTest, AssociatedPhrasesV2) {
-  McBopomofoLM lm;
-  lm.loadAssociatedPhrasesV2(kAssociatedPhrasesV2Data,
-                             sizeof(kAssociatedPhrasesV2Data));
-
-  auto phrases = lm.findAssociatedPhrasesV2("名", {"ㄇㄧㄥˊ"});
-  EXPECT_FALSE(phrases.empty());
-  EXPECT_EQ(phrases[0].value, "名下");
-  EXPECT_EQ(phrases[0].readings,
-            (std::vector<std::string>{"ㄇㄧㄥˊ", "ㄒㄧㄚˋ"}));
-
-  EXPECT_TRUE(lm.findAssociatedPhrasesV2("銘", {"ㄇㄧㄥˊ"}).empty());
 }
 
 TEST(McBopomofoLMTest, UserPhrases) {

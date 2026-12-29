@@ -46,6 +46,11 @@ impl Walk {
         self.reading_count
     }
 
+    pub fn node_at(&self, cursor: usize) -> Option<(&WalkedNode, NodePosition)> {
+        let position = self.find_node_at(cursor)?;
+        Some((&self.nodes[position.index], position))
+    }
+
     /// The node holding the reading after `cursor`. A cursor at the end, or one
     /// reading before it, selects the last node.
     pub fn find_node_at(&self, cursor: usize) -> Option<NodePosition> {

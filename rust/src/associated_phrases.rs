@@ -146,4 +146,60 @@ mod tests {
             assert_eq!(found(value, readings), [], "{value}");
         }
     }
+
+    const SAMPLE: &str = "
+# format org.openvanilla.mcbopomofo.sorted
+一-ㄧ-一-ㄧ -4.3849
+一-ㄧ-下-ㄒㄧㄚˋ -3.6225
+一-ㄧ-九-ㄐㄧㄡˇ-九-ㄐㄧㄡˇ -4.1645
+一-ㄧ-九-ㄐㄧㄡˇ-八-ㄅㄚ -4.4382
+一-ㄧ-些-ㄒㄧㄝ -3.3862
+一-ㄧ-件-ㄐㄧㄢˋ -4.4434
+一-ㄧ-份-ㄈㄣˋ -4.5500
+一-ㄧ-位-ㄨㄟˋ -4.1953
+一-ㄧ-個-ㄍㄜ˙ -2.9779
+一-ㄧ-個-ㄍㄜ˙-人-ㄖㄣˊ -4.2035
+一-ㄧ-個-ㄍㄜ˙-月-ㄩㄝˋ -4.4501
+不-ㄅㄨˋ-只-ㄓˇ -4.2502
+不-ㄅㄨˋ-只-ㄓˇ-是-ㄕˋ -4.5019
+不-ㄅㄨˋ-可-ㄎㄜˇ -3.6897
+文-ㄨㄣˊ-書-ㄕㄨ-處-ㄔㄨˇ-理-ㄌㄧˇ -5.7488
+文-ㄨㄣˊ-書-ㄕㄨ-處-ㄔㄨˋ-理-ㄌㄧˇ -5.7488
+";
+
+    fn sample_phrases(value: &str, readings: &[&str]) -> Vec<Phrase> {
+        let text = SAMPLE.trim_start();
+        let table = PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap();
+        phrases_starting_with(&table, value, readings)
+    }
+
+    #[test]
+    fn the_best_phrase_for_a_prefix_comes_first() {
+        let best = &sample_phrases("一", &[])[0];
+        assert_eq!(best.value, "一個");
+        assert_eq!(best.readings, ["ㄧ", "ㄍㄜ˙"]);
+        assert_eq!(sample_phrases("一", &["ㄧ"])[0].value, "一個");
+        assert_eq!(sample_phrases("一個", &["ㄧ", "ㄍㄜ˙"])[0].value, "一個人");
+        assert!(
+            sample_phrases("一", &["ㄧ"])
+                .iter()
+                .all(|phrase| !phrase.value.contains("不-"))
+        );
+    }
+
+    #[test]
+    fn a_phrase_with_several_readings_is_offered_once() {
+        let phrases = sample_phrases("文", &[]);
+        assert_eq!(phrases.len(), 1);
+        assert_eq!(phrases[0].value, "文書處理");
+        assert_eq!(phrases[0].readings, ["ㄨㄣˊ", "ㄕㄨ", "ㄔㄨˇ", "ㄌㄧˇ"]);
+    }
+
+    #[test]
+    fn nothing_continues_an_empty_unknown_or_mismatched_prefix() {
+        assert_eq!(sample_phrases("", &[]), []);
+        assert_eq!(sample_phrases("二", &[]), []);
+        assert_eq!(sample_phrases("一個", &["ㄍㄜ˙"]), []);
+        assert_eq!(sample_phrases("個", &["ㄧ", "ㄍㄜ˙"]), []);
+    }
 }

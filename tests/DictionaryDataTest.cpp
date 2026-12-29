@@ -59,44 +59,6 @@ TEST(DictionaryDataTest, ReadingsReturnUnigramsInFileOrder) {
           {"媽", 0.0}, {"嗎", 0.0}, {"嬤", 0.0}, {"㕰", 0.0}, {"嬷", 0.0}}));
 }
 
-TEST(DictionaryDataTest, AssociatedPhrasesAreRankedByScore) {
-  McBopomofoLM lm;
-  lm.loadAssociatedPhrasesV2(DataPath("associated-phrases-v2.txt").c_str());
-  struct Case {
-    const char* prefix;
-    std::vector<std::string> readings;
-    size_t count;
-    std::vector<std::pair<std::string, std::string>> first;
-  };
-  const Case cases[] = {
-      {"麻",
-       {},
-       60,
-       {{"麻煩", "ㄇㄚˊ-ㄈㄢˊ"},
-        {"麻省理工學院", "ㄇㄚˊ-ㄕㄥˇ-ㄌㄧˇ-ㄍㄨㄥ-ㄒㄩㄝˊ-ㄩㄢˋ"},
-        {"麻省理工", "ㄇㄚˊ-ㄕㄥˇ-ㄌㄧˇ-ㄍㄨㄥ"}}},
-      {"中",
-       {"ㄓㄨㄥˋ"},
-       29,
-       {{"中毒", "ㄓㄨㄥˋ-ㄉㄨˊ"},
-        {"中風", "ㄓㄨㄥˋ-ㄈㄥ"},
-        {"中規中矩", "ㄓㄨㄥˋ-ㄍㄨㄟ-ㄓㄨㄥˋ-ㄐㄩˇ"}}},
-      {"中國",
-       {"ㄓㄨㄥ", "ㄍㄨㄛˊ"},
-       6,
-       {{"中國大陸", "ㄓㄨㄥ-ㄍㄨㄛˊ-ㄉㄚˋ-ㄌㄨˋ"},
-        {"中國人", "ㄓㄨㄥ-ㄍㄨㄛˊ-ㄖㄣˊ"}}},
-  };
-  for (const auto& c : cases) {
-    const auto phrases = lm.findAssociatedPhrasesV2(c.prefix, c.readings);
-    ASSERT_EQ(phrases.size(), c.count) << c.prefix;
-    for (size_t i = 0; i < c.first.size(); ++i) {
-      EXPECT_EQ(phrases[i].value, c.first[i].first) << c.prefix;
-      EXPECT_EQ(phrases[i].combinedReading(), c.first[i].second) << c.prefix;
-    }
-  }
-}
-
 TEST(DictionaryDataTest, VariantAnnotations) {
   VariantAnnotator annotator;
   ASSERT_TRUE(annotator.loadVariantsFile(DataPath("bpmfvs-variants.txt")));
@@ -123,14 +85,6 @@ TEST(DictionaryDataTest, VariantAnnotations) {
     EXPECT_EQ(result.hasVariantSelectors, c.selector) << c.value << c.reading;
     EXPECT_EQ(result.hasPUACodePoints, c.pua) << c.value << c.reading;
   }
-
-  const auto combined =
-      annotator.annotate({"銀", "行", "行"}, {"ㄧㄣˊ", "ㄏㄤˊ", "ㄍㄜˋ"});
-  EXPECT_EQ(combined.annotatedString, "銀行\U000E01E1行\U000E01E0\uF156");
-  EXPECT_TRUE(combined.hasVariantSelectors);
-  EXPECT_TRUE(combined.hasPUACodePoints);
-  EXPECT_EQ(combined.accumulatedStringLength,
-            (std::vector<size_t>{0, 3, 10, 20}));
 }
 
 }  // namespace

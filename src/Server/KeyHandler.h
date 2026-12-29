@@ -29,14 +29,13 @@
 #include <string>
 #include <vector>
 
-#include "BopomofoReading.h"
-#include "CandidateUsage.h"
+#include "Composition.h"
 #include "DictionaryService.h"
 #include "InputMode.h"
 #include "InputState.h"
 #include "Key.h"
+#include "KeyboardLayout.h"
 #include "McBopomofoLM.h"
-#include "ReadingGrid.h"
 
 namespace McBopomofo {
 
@@ -214,47 +213,21 @@ class KeyHandler {
                          const StateCallback& stateCallback,
                          const ErrorCallback& errorCallback);
 
-  struct ComposedString {
-    std::string head;
-    std::string tail;
-    std::string tooltip;
-  };
-  ComposedString getComposedString(size_t builderCursor);
-  std::string getHTMLRubyText();
-  std::string getHanyuPinyin();
-  std::string getTaiwanBraille(BrailleNotation notation);
-
   std::unique_ptr<InputState> buildStateWithoutReading();
 
   std::unique_ptr<InputStates::Marking> buildMarkingState(
       size_t beginCursorIndex);
 
-  void pinNode(size_t originalCursor,
-               const InputStates::ChoosingCandidate::Candidate& candidate,
-               bool useMoveCursorAfterSelectionSetting = true);
-
-  void pinNodeWithAssociatedPhrase(size_t prefixCursorIndex,
-                                   const std::string& prefixReading,
-                                   const std::string& prefixValue,
-                                   const std::string& associatedPhraseReading,
-                                   const std::string& associatedPhraseValue);
-
-  void walk();
+  [[nodiscard]] bool ordersCandidatesByUsage() const;
 
   std::shared_ptr<McBopomofoLM> lm_;
-  std::shared_ptr<VariantAnnotator> variantAnnotator_;
-  ReadingGrid grid_;
   std::shared_ptr<UserPhraseAdder> userPhraseAdder_;
   std::unique_ptr<LocalizedStrings> localizedStrings_;
 
-  UserOverrideModel userOverrideModel_;
-  CandidateUsage candidateUsage_;
-  BopomofoReading reading_;
-  Walk latestWalk_;
+  Composition composition_;
   DictionaryServices dictionaryServices_;
 
   McBopomofo::InputMode inputMode_ = McBopomofo::InputMode::McBopomofo;
-  bool selectPhraseAfterCursorAsCandidate_ = false;
   bool moveCursorAfterSelection_ = false;
   bool putLowercaseLettersToComposingBuffer_ = false;
   bool escKeyClearsEntireComposingBuffer_ = false;

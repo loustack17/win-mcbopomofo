@@ -23,8 +23,6 @@
 
 #include "VariantAnnotator.h"
 
-#include <cassert>
-
 #include "RustCore.h"
 
 namespace McBopomofo {
@@ -76,29 +74,6 @@ VariantAnnotator::Result VariantAnnotator::annotateSingleCharacter(
   result.hasVariantSelectors = flags.hasVariantSelector;
   result.hasPUACodePoints = flags.hasPua;
   return result;
-}
-
-VariantAnnotator::CombinedResult VariantAnnotator::annotate(
-    const std::vector<std::string>& values,
-    const std::vector<std::string>& readings) const {
-  assert(values.size() == readings.size());
-
-  CombinedResult combinedResult;
-  if (values.size() != readings.size()) {
-    return combinedResult;
-  }
-
-  combinedResult.accumulatedStringLength.push_back(0);
-
-  for (size_t i = 0, s = values.size(); i < s; i++) {
-    Result result = annotateSingleCharacter(values[i], readings[i]);
-    combinedResult.annotatedString += result.annotatedString;
-    combinedResult.hasPUACodePoints |= result.hasPUACodePoints;
-    combinedResult.hasVariantSelectors |= result.hasVariantSelectors;
-    combinedResult.accumulatedStringLength.push_back(
-        combinedResult.annotatedString.length());
-  }
-  return combinedResult;
 }
 
 }  // namespace McBopomofo

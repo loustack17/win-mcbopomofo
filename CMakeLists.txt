@@ -103,7 +103,6 @@ add_test(NAME MigratedFeaturesTest COMMAND MigratedFeaturesTest)
 # char. They read data.txt from the working directory and skip without it.
 set(ENGINE_DIR ${CMAKE_SOURCE_DIR}/src/Server/Engine)
 add_executable(EngineTest
-    ${ENGINE_DIR}/AssociatedPhrasesV2Test.cpp
     ${ENGINE_DIR}/McBopomofoLMTest.cpp
     ${ENGINE_DIR}/UTF8HelperTest.cpp
     ${ENGINE_DIR}/VariantAnnotatorTest.cpp)

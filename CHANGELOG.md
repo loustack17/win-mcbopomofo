@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0-alpha.9
+
+Test build from the `rust` branch.
+
+- Move composing, candidate selection and ordering, Tab cycling, associated phrases, marking, and the Ctrl+Enter output formats to Rust with unchanged typing results, apart from the fixes below.
+- Choosing an associated phrase after only part of a longer word now enters it. It used to do nothing.
+- The associated phrase 鬧嚷嚷 can now be entered. It used to do nothing.
+- Choosing an associated phrase no longer changes the characters around it.
+- Font annotation shows the plain characters when its data files are missing. The composed text used to disappear.
+
 ## 2.0.0-alpha.8
 
 Test build from the `rust` branch.
