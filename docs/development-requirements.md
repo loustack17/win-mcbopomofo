@@ -18,7 +18,7 @@ In other words:
 
 ## 2. Test File Locations
 
-Integration and Windows regression tests are located in the root `tests/` directory. Component tests stay with their owning modules; the complete Braille suite is in `src/Server/BopomofoBraille/tests/` and runs in the root CTest suite.
+Integration and Windows regression tests are located in the root `tests/` directory. Rust modules keep their tests in the same file under `rust/src/`; run them with `cargo test` in `rust/`.
 
 Currently existing tests include:
 
@@ -27,7 +27,7 @@ Currently existing tests include:
 - `tests/IpcTest.cpp` - Tests IPC serialization and deserialization payloads.
 - `tests/PipeTest.cpp` - Validates named pipe connection and robust transfer logic.
 - `tests/test_candidate_window.cpp` - Tests the UI candidate window logic.
-- `src/Server/BopomofoBraille/tests/` - Braille syllable and converter tests, including whitespace and incomplete indicators.
+- `rust/src/braille.rs` - Braille syllable and converter tests, including whitespace and incomplete indicators.
 
 Manual diagnostic probes (`RegisterCategories.cpp`, `test_cocreate.cpp`,
 `test_ipc_client.cpp`, `test_pipe.cpp`, and `test_server.cpp`) are retained for

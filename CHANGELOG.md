@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.2
+
+Test build from the `rust` branch.
+
+- Move date, time, and zodiac input macros to Rust with unchanged output.
+- Move Bopomofo Braille conversion to Rust with unchanged output, and port its tests.
+
 ## 2.0.0-alpha.1
 
 Test build from the `rust` branch.

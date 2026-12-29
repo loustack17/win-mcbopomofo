@@ -41,10 +41,15 @@ bool mcb_candidate_usage_record(void* usage, McbUtf8Slice reading,
 size_t mcb_candidate_usage_weight(const void* usage, McbUtf8Slice reading,
                                   McbUtf8Slice value);
 
-void mcb_number_candidates(McbUtf8Slice number,
-                           void (*receive)(void* context,
-                                           McbUtf8Slice candidate),
+// Receives text that is only valid during the call.
+typedef void (*McbReceiveText)(void* context, McbUtf8Slice text);
+
+void mcb_number_candidates(McbUtf8Slice number, McbReceiveText receive,
                            void* context);
+void mcb_expand_macro(McbUtf8Slice text, McbReceiveText receive,
+                      void* context);
+void mcb_bopomofo_to_braille(McbUtf8Slice text, bool ascii,
+                             McbReceiveText receive, void* context);
 
 }  // extern "C"
 

@@ -129,5 +129,6 @@ target_include_directories(InputMacroTest PRIVATE
     ${CMAKE_SOURCE_DIR}/src/Server
     ${CMAKE_SOURCE_DIR}/src/Common
     ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
-target_link_libraries(InputMacroTest PRIVATE Common gtest_main icuuc icuin)
+target_link_libraries(InputMacroTest PRIVATE McBopomofoCoreRs gtest_main icuuc icuin)
+add_dependencies(InputMacroTest McBopomofoCoreRsBuild)
 add_test(NAME InputMacroTest COMMAND InputMacroTest)

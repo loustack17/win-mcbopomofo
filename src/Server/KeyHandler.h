@@ -70,7 +70,7 @@ enum class KeyHandlerCtrlEnter {
   OutputTaiwanBrailleAscii,
 };
 
-enum class BrailleType;
+enum class BrailleNotation { Unicode, Ascii };
 
 class KeyHandler {
  public:
@@ -224,7 +224,7 @@ class KeyHandler {
   ComposedString getComposedString(size_t builderCursor);
   std::string getHTMLRubyText();
   std::string getHanyuPinyin();
-  std::string getTaiwanBraille(BrailleType type);
+  std::string getTaiwanBraille(BrailleNotation notation);
 
   std::unique_ptr<InputStates::Marking> buildMarkingState(
       size_t beginCursorIndex);

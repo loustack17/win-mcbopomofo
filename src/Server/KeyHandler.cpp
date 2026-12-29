@@ -33,11 +33,11 @@
 
 #include "AssociatedPhrasesV2.h"
 #include "Big5Utils/Big5Utils.h"
-#include "BopomofoBraille/Converter.h"
 #include "IcuTransformInputHelper.h"
 #include "LanguageModelLoader.h"
 #include "McBopomofoLM.h"
 #include "NumberInputHelper.h"
+#include "RustCore.h"
 #include "UTF8Helper.h"
 #include "UTFHelper.h"
 #include "VariantAnnotator.h"
@@ -387,7 +387,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
         return true;
       }
       if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputTaiwanBrailleUnicode) {
-        auto output = getTaiwanBraille(BrailleType::UNICODE);
+        auto output = getTaiwanBraille(BrailleNotation::Unicode);
         auto committingState =
             std::make_unique<InputStates::Committing>(output);
         stateCallback(std::move(committingState));
@@ -395,7 +395,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
         return true;
       }
       if (ctrlEnterKey_ == KeyHandlerCtrlEnter::OutputTaiwanBrailleAscii) {
-        auto output = getTaiwanBraille(BrailleType::ASCII);
+        auto output = getTaiwanBraille(BrailleNotation::Ascii);
         auto committingState =
             std::make_unique<InputStates::Committing>(output);
         stateCallback(std::move(committingState));
@@ -1488,22 +1488,27 @@ std::string KeyHandler::getHanyuPinyin() {
   return composed;
 }
 
-std::string KeyHandler::getTaiwanBraille(BrailleType type) {
+std::string KeyHandler::getTaiwanBraille(BrailleNotation notation) {
   std::string composed;
   for (const auto& node : latestWalk_.nodes) {
-    std::string key = node->reading();
+    std::string text = node->reading();
 
     // Punctuation and symbols use private unigram keys; convert their surface
     // value instead of the synthetic reading key.
-    if (key.rfind(std::string("_"), 0) == 0) {
-      composed +=
-          BopomofoBrailleConverter::convertBpmfToBraille(node->value(), type);
-      continue;
+    if (text.rfind(std::string("_"), 0) == 0) {
+      text = node->value();
+    } else {
+      text.erase(std::remove(text.begin(), text.end(), kJoinSeparator[0]),
+                 text.end());
     }
 
-    key.erase(std::remove(key.begin(), key.end(), kJoinSeparator[0]),
-              key.end());
-    composed += BopomofoBrailleConverter::convertBpmfToBraille(key, type);
+    mcb_bopomofo_to_braille(
+        ToSlice(text), notation == BrailleNotation::Ascii,
+        [](void* context, McbUtf8Slice braille) {
+          static_cast<std::string*>(context)->append(braille.data,
+                                                     braille.length);
+        },
+        &composed);
   }
   return composed;
 }

@@ -24,26 +24,15 @@
 #ifndef SRC_INPUTMACRO_H_
 #define SRC_INPUTMACRO_H_
 
-#include <memory>
 #include <string>
-#include <unordered_map>
 
 namespace McBopomofo {
-class InputMacro {
- public:
-  virtual ~InputMacro() = default;
 
-  [[nodiscard]] virtual std::string name() const = 0;
-  [[nodiscard]] virtual std::string replacement() const = 0;
-};
-
+// C++ interface to the Rust implementation in rust/src/macros.rs.
 class InputMacroController {
  public:
-  InputMacroController();
+  // Returns the input unchanged if it is not a macro.
   std::string handle(const std::string& input) const;
-
- private:
-  std::unordered_map<std::string, std::unique_ptr<InputMacro>> macros_;
 };
 
 }  // namespace McBopomofo
