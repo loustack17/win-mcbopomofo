@@ -1,12 +1,11 @@
-//! Phrases continuing what has been composed. Rows of the file alternate the
-//! characters of a phrase and their readings, followed by a score:
-//! `輸-ㄕㄨ-入-ㄖㄨˋ -4.2`.
+//! Phrases continuing what has been composed. A row alternates the characters of
+//! a phrase and their readings, then has a score: `輸-ㄕㄨ-入-ㄖㄨˋ -4.2`.
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use crate::dictionary::parse_score;
-use crate::table::Table;
+use crate::phrase_table::PhraseTable;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Phrase {
@@ -14,81 +13,122 @@ pub struct Phrase {
     pub readings: Vec<String>,
 }
 
-/// Returns the phrases beginning with `value`, the best first. `readings` holds
-/// one reading per character of `value`, or nothing to accept any reading of a
-/// single character.
-pub fn find(table: &Table, value: &str, readings: &[&str]) -> Vec<Phrase> {
-    let prefix = if value.is_empty() {
-        return Vec::new();
-    } else if readings.is_empty() {
-        format!("{value}-")
-    } else if value.chars().count() == readings.len() {
-        let mut prefix = String::new();
-        for (character, reading) in value.chars().zip(readings) {
-            prefix.push(character);
-            prefix.extend(["-", reading, "-"]);
+struct ScoredRow<'a> {
+    score: f64,
+    text: &'a [u8],
+}
+
+struct RowPhrase<'a> {
+    value: Vec<u8>,
+    readings: Vec<&'a [u8]>,
+}
+
+impl RowPhrase<'_> {
+    fn decode(&self) -> Phrase {
+        let decode_text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        Phrase {
+            value: decode_text(&self.value),
+            readings: self.readings.iter().copied().map(decode_text).collect(),
         }
-        prefix
-    } else {
+    }
+}
+
+/// The best phrases come first. `readings` holds one reading per character of
+/// `value`, or nothing to accept any reading of a single character.
+pub fn phrases_starting_with(table: &PhraseTable, value: &str, readings: &[&str]) -> Vec<Phrase> {
+    let Some(prefix) = row_prefix(value, readings) else {
         return Vec::new();
     };
-
-    let mut rows: Vec<(f64, &[u8])> = table.rows(prefix).map(|row| (score(row), row)).collect();
-    // The sort is stable: equal scores keep the file order.
-    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(Ordering::Equal));
-
-    let mut seen = HashSet::new();
-    rows.into_iter()
-        .filter_map(|(_, row)| {
-            let (value, readings) = split_row(row);
-            seen.insert(value.clone()).then(|| Phrase {
-                value: String::from_utf8_lossy(&value).into_owned(),
-                readings: readings
-                    .into_iter()
-                    .map(|reading| String::from_utf8_lossy(reading).into_owned())
-                    .collect(),
-            })
+    let mut offered_values = HashSet::new();
+    rows_by_descending_score(table, &prefix)
+        .into_iter()
+        .filter_map(|row| {
+            let phrase = split_row(row.text);
+            offered_values
+                .insert(phrase.value.clone())
+                .then(|| phrase.decode())
         })
         .collect()
 }
 
-fn score(row: &[u8]) -> f64 {
+fn row_prefix(value: &str, readings: &[&str]) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else if readings.is_empty() {
+        Some(format!("{value}-"))
+    } else {
+        (value.chars().count() == readings.len()).then(|| interleave(value, readings))
+    }
+}
+
+fn interleave(value: &str, readings: &[&str]) -> String {
+    let mut prefix = String::new();
+    for (character, reading) in value.chars().zip(readings) {
+        prefix.push(character);
+        prefix.extend(["-", reading, "-"]);
+    }
+    prefix
+}
+
+fn rows_by_descending_score<'a>(table: &'a PhraseTable, prefix: &str) -> Vec<ScoredRow<'a>> {
+    let mut rows: Vec<ScoredRow> = table
+        .rows_with_prefix(prefix)
+        .map(|text| ScoredRow {
+            score: row_score(text),
+            text,
+        })
+        .collect();
+    // A stable sort keeps the file order of equal scores.
+    rows.sort_by(|left, right| {
+        right
+            .score
+            .partial_cmp(&left.score)
+            .unwrap_or(Ordering::Equal)
+    });
+    rows
+}
+
+fn row_score(row: &[u8]) -> f64 {
     row.splitn(2, |&b| b == b' ')
         .nth(1)
         .and_then(parse_score)
         .unwrap_or(f64::MIN)
 }
 
-/// Splits the column before the score into the phrase and its readings. Each
-/// part ends with '-' or the space; an unterminated one is dropped.
-fn split_row(row: &[u8]) -> (Vec<u8>, Vec<&[u8]>) {
-    let end = row
+/// Each character and reading before the score ends with '-' or the space; an
+/// unterminated one is dropped.
+fn split_row(row: &[u8]) -> RowPhrase<'_> {
+    let column_end = row
         .iter()
         .position(|&b| b == b' ')
-        .map_or(row.len(), |i| i + 1);
-    let mut parts = row[..end]
+        .map_or(row.len(), |space| space + 1);
+    let mut fields = row[..column_end]
         .split_inclusive(|&b| b == b' ' || b == b'-')
-        .filter_map(|part| part.strip_suffix(b"-").or_else(|| part.strip_suffix(b" ")));
+        .filter_map(|field| {
+            field
+                .strip_suffix(b"-")
+                .or_else(|| field.strip_suffix(b" "))
+        });
     let mut value = Vec::new();
     let mut readings = Vec::new();
-    while let Some(character) = parts.next() {
+    while let Some(character) = fields.next() {
         value.extend_from_slice(character);
-        readings.extend(parts.next());
+        readings.extend(fields.next());
     }
-    (value, readings)
+    RowPhrase { value, readings }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::Source;
+    use crate::phrase_table::TextSource;
 
     #[test]
-    fn ranks_and_deduplicates() {
+    fn phrases_are_ranked_by_score_without_duplicates() {
         let text = "a-x-b-y -3\na-x-c-z -2\na-x-c-w -4\na-y-d-z -1\ne-x-f-y\n";
-        let table = Table::open(Source::Memory(text.as_bytes())).unwrap();
+        let table = PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap();
         let found = |value, readings: &[&str]| -> Vec<(String, String)> {
-            find(&table, value, readings)
+            phrases_starting_with(&table, value, readings)
                 .into_iter()
                 .map(|phrase| (phrase.value, phrase.readings.join(" ")))
                 .collect()

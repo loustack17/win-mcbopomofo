@@ -1,8 +1,6 @@
 //! Converts Bopomofo text, mixed with numbers and Latin words, to Taiwanese
 //! Bopomofo Braille.
 
-/// One Braille notation: Unicode cells such as `⠓`, or the ASCII notation used
-/// by some assistive tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notation {
     Unicode,
@@ -10,281 +8,323 @@ pub enum Notation {
 }
 
 impl Notation {
-    /// Precedes a number.
     fn number_sign(self) -> char {
-        self.pick(('⠼', '#'))
+        self.select(both('⠼', '#'))
     }
 
-    /// Precedes an uppercase letter.
     fn capital_sign(self) -> char {
-        self.pick(('⠠', ','))
+        self.select(both('⠠', ','))
     }
 
-    fn pick<T>(self, (unicode, ascii): (T, T)) -> T {
+    fn select<T>(self, braille: InBothNotations<T>) -> T {
         match self {
-            Self::Unicode => unicode,
-            Self::Ascii => ascii,
+            Self::Unicode => braille.unicode,
+            Self::Ascii => braille.ascii,
         }
     }
 }
 
-/// One Braille cell in both notations.
-type Cell = (char, char);
-/// The cells of a punctuation mark in both notations.
-type Cells = (&'static str, &'static str);
+#[derive(Clone, Copy)]
+struct InBothNotations<T> {
+    unicode: T,
+    ascii: T,
+}
 
-const FIRST_TONE: Cell = ('⠄', '\'');
+const fn both<T>(unicode: T, ascii: T) -> InBothNotations<T> {
+    InBothNotations { unicode, ascii }
+}
 
-const DIGITS: [char; 10] = ['⠴', '⠂', '⠆', '⠒', '⠲', '⠢', '⠖', '⠶', '⠦', '⠔'];
+type Cell = InBothNotations<char>;
+type Cells = InBothNotations<&'static str>;
 
-const LETTERS: [char; 26] = [
+const FIRST_TONE: Cell = both('⠄', '\'');
+
+const UNICODE_DIGITS: [char; 10] = ['⠴', '⠂', '⠆', '⠒', '⠲', '⠢', '⠖', '⠶', '⠦', '⠔'];
+
+const UNICODE_LETTERS: [char; 26] = [
     '⠁', '⠃', '⠉', '⠙', '⠑', '⠋', '⠛', '⠓', '⠊', '⠚', '⠅', '⠇', '⠍', '⠝', '⠕', '⠏', '⠟', '⠗', '⠎',
     '⠞', '⠥', '⠧', '⠺', '⠭', '⠽', '⠵',
 ];
 
-/// Marks that continue a number.
-const NUMBER_MARKS: [(&str, Cells); 3] = [
-    (".", ("⠨", ".")),
-    ("%", ("⠈⠴", "`%")),
-    ("°C", ("⠘⠨⠡ ⠰⠠⠉", "~.* ;,c")),
+struct NumberMark {
+    text: &'static str,
+    braille: Cells,
+}
+
+const fn number_mark(text: &'static str, unicode: &'static str, ascii: &'static str) -> NumberMark {
+    NumberMark {
+        text,
+        braille: both(unicode, ascii),
+    }
+}
+
+const NUMBER_MARKS: [NumberMark; 3] = [
+    number_mark(".", "⠨", "."),
+    number_mark("%", "⠈⠴", "`%"),
+    number_mark("°C", "⠘⠨⠡ ⠰⠠⠉", "~.* ;,c"),
 ];
 
 /// Some consonants share a cell; the following medial tells them apart.
 fn consonant(symbol: char) -> Option<Cell> {
     Some(match symbol {
-        'ㄅ' => ('⠕', 'o'),
-        'ㄆ' => ('⠏', 'p'),
-        'ㄇ' => ('⠍', 'm'),
-        'ㄈ' => ('⠟', 'q'),
-        'ㄉ' => ('⠙', 'd'),
-        'ㄊ' => ('⠋', 'f'),
-        'ㄋ' => ('⠝', 'n'),
-        'ㄌ' => ('⠉', 'c'),
-        'ㄍ' | 'ㄐ' => ('⠅', 'k'),
-        'ㄎ' => ('⠇', 'l'),
-        'ㄏ' => ('⠗', 'r'),
-        'ㄑ' | 'ㄘ' => ('⠚', 'j'),
-        'ㄒ' | 'ㄙ' => ('⠑', 'e'),
-        'ㄓ' => ('⠁', 'a'),
-        'ㄔ' => ('⠃', 'b'),
-        'ㄕ' => ('⠊', 'i'),
-        'ㄖ' => ('⠛', 'g'),
-        'ㄗ' => ('⠓', 'h'),
+        'ㄅ' => both('⠕', 'o'),
+        'ㄆ' => both('⠏', 'p'),
+        'ㄇ' => both('⠍', 'm'),
+        'ㄈ' => both('⠟', 'q'),
+        'ㄉ' => both('⠙', 'd'),
+        'ㄊ' => both('⠋', 'f'),
+        'ㄋ' => both('⠝', 'n'),
+        'ㄌ' => both('⠉', 'c'),
+        'ㄍ' | 'ㄐ' => both('⠅', 'k'),
+        'ㄎ' => both('⠇', 'l'),
+        'ㄏ' => both('⠗', 'r'),
+        'ㄑ' | 'ㄘ' => both('⠚', 'j'),
+        'ㄒ' | 'ㄙ' => both('⠑', 'e'),
+        'ㄓ' => both('⠁', 'a'),
+        'ㄔ' => both('⠃', 'b'),
+        'ㄕ' => both('⠊', 'i'),
+        'ㄖ' => both('⠛', 'g'),
+        'ㄗ' => both('⠓', 'h'),
         _ => return None,
     })
 }
 
 fn medial(symbol: char) -> Option<Cell> {
     Some(match symbol {
-        'ㄧ' => ('⠡', '*'),
-        'ㄨ' => ('⠌', '/'),
-        'ㄩ' => ('⠳', '|'),
+        'ㄧ' => both('⠡', '*'),
+        'ㄨ' => both('⠌', '/'),
+        'ㄩ' => both('⠳', '|'),
         _ => return None,
     })
 }
 
 fn vowel(symbol: char) -> Option<Cell> {
     Some(match symbol {
-        'ㄚ' => ('⠜', '>'),
-        'ㄛ' => ('⠣', '<'),
-        'ㄜ' => ('⠮', '!'),
-        'ㄝ' => ('⠢', '5'),
-        'ㄞ' => ('⠺', 'w'),
-        'ㄟ' => ('⠴', '0'),
-        'ㄠ' => ('⠩', '%'),
-        'ㄡ' => ('⠷', '('),
-        'ㄢ' => ('⠧', 'v'),
-        'ㄣ' => ('⠥', 'u'),
-        'ㄤ' => ('⠭', 'x'),
-        'ㄥ' => ('⠵', 'z'),
-        'ㄦ' => ('⠱', ':'),
+        'ㄚ' => both('⠜', '>'),
+        'ㄛ' => both('⠣', '<'),
+        'ㄜ' => both('⠮', '!'),
+        'ㄝ' => both('⠢', '5'),
+        'ㄞ' => both('⠺', 'w'),
+        'ㄟ' => both('⠴', '0'),
+        'ㄠ' => both('⠩', '%'),
+        'ㄡ' => both('⠷', '('),
+        'ㄢ' => both('⠧', 'v'),
+        'ㄣ' => both('⠥', 'u'),
+        'ㄤ' => both('⠭', 'x'),
+        'ㄥ' => both('⠵', 'z'),
+        'ㄦ' => both('⠱', ':'),
         _ => return None,
     })
 }
 
-/// A medial and the vowel following it share one cell.
-fn combination(medial: char, vowel: char) -> Option<Cell> {
+fn medial_vowel_cell(medial: char, vowel: char) -> Option<Cell> {
     Some(match (medial, vowel) {
-        ('ㄧ', 'ㄚ') => ('⠾', ')'),
-        ('ㄧ', 'ㄛ') => ('⠴', '0'),
-        ('ㄧ', 'ㄝ') => ('⠬', '+'),
-        ('ㄧ', 'ㄞ') => ('⠢', '5'),
-        ('ㄧ', 'ㄠ') => ('⠪', '{'),
-        ('ㄧ', 'ㄡ') => ('⠎', 's'),
-        ('ㄧ', 'ㄢ') => ('⠞', 't'),
-        ('ㄧ', 'ㄣ') => ('⠹', '?'),
-        ('ㄧ', 'ㄤ') => ('⠨', '.'),
-        ('ㄧ', 'ㄥ') => ('⠽', 'y'),
-        ('ㄨ', 'ㄚ') => ('⠔', '9'),
-        ('ㄨ', 'ㄛ') => ('⠒', '3'),
-        ('ㄨ', 'ㄞ') => ('⠶', '7'),
-        ('ㄨ', 'ㄟ') => ('⠫', '$'),
-        ('ㄨ', 'ㄢ') => ('⠻', '}'),
-        ('ㄨ', 'ㄣ') => ('⠿', '='),
-        ('ㄨ', 'ㄤ') => ('⠸', '_'),
-        ('ㄨ', 'ㄥ') => ('⠯', '&'),
-        ('ㄩ', 'ㄝ') => ('⠦', '8'),
-        ('ㄩ', 'ㄢ') => ('⠘', '~'),
-        ('ㄩ', 'ㄣ') => ('⠲', '4'),
-        ('ㄩ', 'ㄥ') => ('⠖', '6'),
+        ('ㄧ', 'ㄚ') => both('⠾', ')'),
+        ('ㄧ', 'ㄛ') => both('⠴', '0'),
+        ('ㄧ', 'ㄝ') => both('⠬', '+'),
+        ('ㄧ', 'ㄞ') => both('⠢', '5'),
+        ('ㄧ', 'ㄠ') => both('⠪', '{'),
+        ('ㄧ', 'ㄡ') => both('⠎', 's'),
+        ('ㄧ', 'ㄢ') => both('⠞', 't'),
+        ('ㄧ', 'ㄣ') => both('⠹', '?'),
+        ('ㄧ', 'ㄤ') => both('⠨', '.'),
+        ('ㄧ', 'ㄥ') => both('⠽', 'y'),
+        ('ㄨ', 'ㄚ') => both('⠔', '9'),
+        ('ㄨ', 'ㄛ') => both('⠒', '3'),
+        ('ㄨ', 'ㄞ') => both('⠶', '7'),
+        ('ㄨ', 'ㄟ') => both('⠫', '$'),
+        ('ㄨ', 'ㄢ') => both('⠻', '}'),
+        ('ㄨ', 'ㄣ') => both('⠿', '='),
+        ('ㄨ', 'ㄤ') => both('⠸', '_'),
+        ('ㄨ', 'ㄥ') => both('⠯', '&'),
+        ('ㄩ', 'ㄝ') => both('⠦', '8'),
+        ('ㄩ', 'ㄢ') => both('⠘', '~'),
+        ('ㄩ', 'ㄣ') => both('⠲', '4'),
+        ('ㄩ', 'ㄥ') => both('⠖', '6'),
         _ => return None,
     })
 }
 
 fn tone(symbol: char) -> Option<Cell> {
     Some(match symbol {
-        'ˊ' => ('⠂', '1'),
-        'ˇ' => ('⠈', '`'),
-        'ˋ' => ('⠐', '"'),
-        '˙' => ('⠁', 'a'),
+        'ˊ' => both('⠂', '1'),
+        'ˇ' => both('⠈', '`'),
+        'ˋ' => both('⠐', '"'),
+        '˙' => both('⠁', 'a'),
         _ => return None,
     })
 }
 
 fn half_width_mark(mark: char) -> Option<Cells> {
     Some(match mark {
-        '.' => ("⠲", "."),
-        ',' => ("⠂", ","),
-        ';' => ("⠒", ";"),
-        '\'' => ("⠄", "'"),
-        '?' => ("⠦", "?"),
-        '!' => ("⠖", "!"),
-        ':' => ("⠒", ":"),
-        '-' => ("⠤", "-"),
-        '*' => ("⠔", "*"),
-        '‘' => ("⠠⠦", "8"),
-        '’' => ("⠴⠄", "0"),
-        '“' => ("⠦", "8"),
-        '”' => ("⠴", "0"),
-        '(' => ("⠶", "("),
-        ')' => ("⠶", ")"),
-        '[' => ("⠠⠶", "["),
-        ']' => ("⠶⠄", "]"),
+        '.' => both("⠲", "."),
+        ',' => both("⠂", ","),
+        ';' => both("⠒", ";"),
+        '\'' => both("⠄", "'"),
+        '?' => both("⠦", "?"),
+        '!' => both("⠖", "!"),
+        ':' => both("⠒", ":"),
+        '-' => both("⠤", "-"),
+        '*' => both("⠔", "*"),
+        '‘' => both("⠠⠦", "8"),
+        '’' => both("⠴⠄", "0"),
+        '“' => both("⠦", "8"),
+        '”' => both("⠴", "0"),
+        '(' => both("⠶", "("),
+        ')' => both("⠶", ")"),
+        '[' => both("⠠⠶", "["),
+        ']' => both("⠶⠄", "]"),
         _ => return None,
     })
 }
 
 fn full_width_mark(mark: char) -> Option<Cells> {
     Some(match mark {
-        '。' => ("⠤", "-"),
-        '·' => ("⠤", "."),
-        '，' => ("⠆", "2"),
-        '；' => ("⠰", ";"),
-        '、' => ("⠠", ","),
-        '？' => ("⠕", "?"),
-        '！' => ("⠇", "l"),
-        '：' => ("⠒⠒", "33"),
-        '╴' => ("⠰⠰", "|"),
-        '—' => ("⠐⠂", "---"),
-        '﹏' => ("⠠⠤", "~"),
-        '…' => ("⠐⠐⠐", "'''"),
-        '※' => ("⠈⠼", "`#"),
-        '◎' => ("⠪⠕", "{o"),
-        '「' => ("⠰⠤", ";-"),
-        '」' => ("⠤⠆", "-2"),
-        '『' => ("⠰⠤⠰⠤", "88"),
-        '』' => ("⠤⠆⠤⠆", "00"),
-        '（' => ("⠪", "{"),
-        '）' => ("⠕", "o"),
-        '〔' => ("⠯", "``("),
-        '〕' => ("⠽", "``)"),
-        '｛' => ("⠦", ".("),
-        '｝' => ("⠴", ".)"),
+        '。' => both("⠤", "-"),
+        '·' => both("⠤", "."),
+        '，' => both("⠆", "2"),
+        '；' => both("⠰", ";"),
+        '、' => both("⠠", ","),
+        '？' => both("⠕", "?"),
+        '！' => both("⠇", "l"),
+        '：' => both("⠒⠒", "33"),
+        '╴' => both("⠰⠰", "|"),
+        '—' => both("⠐⠂", "---"),
+        '﹏' => both("⠠⠤", "~"),
+        '…' => both("⠐⠐⠐", "'''"),
+        '※' => both("⠈⠼", "`#"),
+        '◎' => both("⠪⠕", "{o"),
+        '「' => both("⠰⠤", ";-"),
+        '」' => both("⠤⠆", "-2"),
+        '『' => both("⠰⠤⠰⠤", "88"),
+        '』' => both("⠤⠆⠤⠆", "00"),
+        '（' => both("⠪", "{"),
+        '）' => both("⠕", "o"),
+        '〔' => both("⠯", "``("),
+        '〕' => both("⠽", "``)"),
+        '｛' => both("⠦", ".("),
+        '｝' => both("⠴", ".)"),
         _ => return None,
     })
 }
 
-/// The longest syllable looks like `ㄒㄧㄢˊ`.
-const SYLLABLE_LENGTH: usize = 4;
+const LONGEST_SYLLABLE: usize = 4;
 
 #[derive(Clone, Copy, Default)]
 struct Syllable {
     consonant: Option<Cell>,
-    /// Whether the consonant forms a syllable without a vowel.
-    syllabic: bool,
+    consonant_stands_alone: bool,
     medial: Option<char>,
     has_vowel: bool,
-    /// The cell for the medial, the vowel, or both.
     rhyme: Option<Cell>,
     tone: Option<Cell>,
 }
 
 impl Syllable {
-    /// Reads the longest syllable within the first `SYLLABLE_LENGTH` characters
-    /// and returns it with the remaining text. Blanks around the symbols count
-    /// towards that length and are consumed with the syllable.
+    /// Returns the syllable and the unread text. Blanks around the symbols count
+    /// towards the longest syllable and are consumed with it.
     fn parse(text: &str) -> Option<(Self, &str)> {
         let mut syllable = Self::default();
-        let mut end = 0;
-        let mut closed = false;
-        for (index, c) in text.char_indices().take(SYLLABLE_LENGTH) {
-            if matches!(c, ' ' | '\t' | '\r' | '\n') {
-                closed = syllable.has_sound();
-            } else if closed || syllable.accept(c).is_none() {
+        let mut consumed_length = 0;
+        let mut followed_by_blank = false;
+        for (index, symbol) in text.char_indices().take(LONGEST_SYLLABLE) {
+            if matches!(symbol, ' ' | '\t' | '\r' | '\n') {
+                followed_by_blank = syllable.has_sound();
+            } else if followed_by_blank || !syllable.add(symbol) {
                 break;
             }
-            end = index + c.len_utf8();
+            consumed_length = index + symbol.len_utf8();
         }
-        syllable.has_sound().then(|| (syllable, &text[end..]))
+        syllable
+            .has_sound()
+            .then(|| (syllable, &text[consumed_length..]))
     }
 
     fn has_sound(self) -> bool {
         self.consonant.is_some() || self.rhyme.is_some()
     }
 
-    /// Adds a symbol. Leaves the syllable unchanged and returns `None` if the
-    /// symbol cannot follow the ones already added.
-    fn accept(&mut self, symbol: char) -> Option<()> {
+    fn add(&mut self, symbol: char) -> bool {
         if let Some(cell) = consonant(symbol) {
-            if self.has_sound() {
-                return None;
-            }
-            self.consonant = Some(cell);
-            self.syllabic = matches!(symbol, 'ㄓ'..='ㄙ');
+            self.add_consonant(symbol, cell)
         } else if let Some(cell) = medial(symbol) {
-            if self.rhyme.is_some() {
-                return None;
-            }
-            self.medial = Some(symbol);
-            self.rhyme = Some(cell);
+            self.add_medial(symbol, cell)
         } else if let Some(cell) = vowel(symbol) {
-            if self.has_vowel {
-                return None;
-            }
-            self.rhyme = Some(match self.medial {
-                Some(medial) => combination(medial, symbol)?,
-                None => cell,
-            });
-            self.has_vowel = true;
+            self.add_vowel(symbol, cell)
         } else {
-            let cell = tone(symbol)?;
-            if !self.has_sound() || self.tone.is_some() {
-                return None;
-            }
-            self.tone = Some(cell);
+            tone(symbol).is_some_and(|cell| self.add_tone(cell))
         }
-        Some(())
     }
 
-    fn write(self, notation: Notation, output: &mut String) {
-        // The unwritten vowel is represented by ㄦ.
-        let unwritten = self.syllabic.then(|| vowel('ㄦ')).flatten();
+    fn add_consonant(&mut self, symbol: char, cell: Cell) -> bool {
+        if self.has_sound() {
+            return false;
+        }
+        self.consonant = Some(cell);
+        self.consonant_stands_alone = matches!(symbol, 'ㄓ'..='ㄙ');
+        true
+    }
+
+    fn add_medial(&mut self, symbol: char, cell: Cell) -> bool {
+        if self.rhyme.is_some() {
+            return false;
+        }
+        self.medial = Some(symbol);
+        self.rhyme = Some(cell);
+        true
+    }
+
+    fn add_vowel(&mut self, symbol: char, cell: Cell) -> bool {
+        let rhyme = match self.medial {
+            Some(medial) => medial_vowel_cell(medial, symbol),
+            None => Some(cell),
+        };
+        if self.has_vowel || rhyme.is_none() {
+            return false;
+        }
+        self.rhyme = rhyme;
+        self.has_vowel = true;
+        true
+    }
+
+    fn add_tone(&mut self, cell: Cell) -> bool {
+        if !self.has_sound() || self.tone.is_some() {
+            return false;
+        }
+        self.tone = Some(cell);
+        true
+    }
+
+    fn push_cells(self, notation: Notation, braille: &mut String) {
+        // Braille writes the unwritten vowel of ㄓ to ㄙ as ㄦ.
+        let implied_vowel = self.consonant_stands_alone.then(|| vowel('ㄦ')).flatten();
         let cells = [
             self.consonant,
-            self.rhyme.or(unwritten),
+            self.rhyme.or(implied_vowel),
             Some(self.tone.unwrap_or(FIRST_TONE)),
         ];
-        output.extend(cells.into_iter().flatten().map(|cell| notation.pick(cell)));
+        braille.extend(
+            cells
+                .into_iter()
+                .flatten()
+                .map(|cell| notation.select(cell)),
+        );
     }
 }
 
-/// What the previous character belonged to.
+/// What the output so far ends with.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Initial,
+enum Preceding {
+    Nothing,
     Bopomofo,
     Number,
     Word,
+}
+
+struct Encoder {
+    notation: Notation,
+    preceding: Preceding,
+    braille: String,
 }
 
 pub fn encode(text: &str, notation: Notation) -> String {
@@ -293,110 +333,122 @@ pub fn encode(text: &str, notation: Notation) -> String {
         return text.to_owned();
     }
 
-    let mut output = String::new();
-    let mut state = State::Initial;
-    let mut rest = text;
-    while let Some(current) = rest.chars().next() {
-        let after = &rest[current.len_utf8()..];
-        if current == ' ' {
-            if !output.is_empty() && !output.ends_with(' ') {
-                output.push(' ');
-            }
-            state = State::Initial;
-            rest = after;
-            continue;
-        }
+    let mut encoder = Encoder {
+        notation,
+        preceding: Preceding::Nothing,
+        braille: String::new(),
+    };
+    let mut unread = text;
+    while let Some(character) = unread.chars().next() {
+        unread = encoder.encode_next(character, unread);
+    }
+    encoder.braille
+}
 
-        let continued = match state {
-            State::Number => continue_number(rest, notation, &mut output),
-            State::Word => push_letter(current, notation, &mut output)
-                .or_else(|| push_half_width_mark(current, notation, &mut output))
-                .map(|()| after),
-            State::Initial | State::Bopomofo => None,
-        };
-        if let Some(remaining) = continued {
-            rest = remaining;
-            continue;
+impl Encoder {
+    fn encode_next<'a>(&mut self, character: char, unread: &'a str) -> &'a str {
+        let after_character = &unread[character.len_utf8()..];
+        if character == ' ' {
+            self.end_word();
+            return after_character;
         }
-        if matches!(state, State::Number | State::Word) {
-            output.push(' ');
-            state = State::Initial;
+        if let Some(still_unread) = self.continue_number_or_word(character, unread) {
+            return still_unread;
         }
+        if matches!(self.preceding, Preceding::Number | Preceding::Word) {
+            self.braille.push(' ');
+            self.preceding = Preceding::Nothing;
+        }
+        if let Some((syllable, after_syllable)) = Syllable::parse(unread) {
+            syllable.push_cells(self.notation, &mut self.braille);
+            self.preceding = Preceding::Bopomofo;
+            return after_syllable;
+        }
+        self.begin_with(character);
+        after_character
+    }
 
-        (state, rest) = if let Some((syllable, remaining)) = Syllable::parse(rest) {
-            syllable.write(notation, &mut output);
-            (State::Bopomofo, remaining)
+    fn end_word(&mut self) {
+        if !self.braille.is_empty() && !self.braille.ends_with(' ') {
+            self.braille.push(' ');
+        }
+        self.preceding = Preceding::Nothing;
+    }
+
+    fn continue_number_or_word<'a>(&mut self, character: char, unread: &'a str) -> Option<&'a str> {
+        match self.preceding {
+            Preceding::Number => self.continue_number(unread),
+            Preceding::Word => (self.push_letter(character)
+                || self.push_half_width_mark(character))
+            .then(|| &unread[character.len_utf8()..]),
+            Preceding::Nothing | Preceding::Bopomofo => None,
+        }
+    }
+
+    fn continue_number<'a>(&mut self, unread: &'a str) -> Option<&'a str> {
+        let first_digit = unread.chars().next().and_then(|c| self.digit_cell(c));
+        if let Some(cell) = first_digit {
+            self.braille.push(cell);
+            return Some(&unread[1..]);
+        }
+        NUMBER_MARKS.iter().find_map(|mark| {
+            let after_mark = unread.strip_prefix(mark.text)?;
+            self.braille.push_str(self.notation.select(mark.braille));
+            Some(after_mark)
+        })
+    }
+
+    fn begin_with(&mut self, character: char) {
+        if let Some(mark) = full_width_mark(character) {
+            self.braille.push_str(self.notation.select(mark));
+            self.preceding = Preceding::Bopomofo;
+            return;
+        }
+        // Unlike everything else, a half-width mark gets a space when nothing
+        // precedes it, and none after Bopomofo.
+        let is_half_width_mark = half_width_mark(character).is_some();
+        if is_half_width_mark == (self.preceding == Preceding::Nothing) {
+            self.braille.push(' ');
+        }
+        self.preceding = if self.push_half_width_mark(character) {
+            Preceding::Word
+        } else if let Some(cell) = self.digit_cell(character) {
+            self.braille.extend([self.notation.number_sign(), cell]);
+            Preceding::Number
+        } else if self.push_letter(character) {
+            Preceding::Word
         } else {
-            (start(current, state, notation, &mut output), after)
+            self.braille.push(character);
+            Preceding::Nothing
         };
     }
-    output
-}
 
-/// Encodes a character that neither continues anything nor starts a syllable.
-fn start(current: char, previous: State, notation: Notation, output: &mut String) -> State {
-    if let Some(mark) = full_width_mark(current) {
-        output.push_str(notation.pick(mark));
-        return State::Bopomofo;
+    fn digit_cell(&self, digit: char) -> Option<char> {
+        let index = usize::try_from(digit.to_digit(10)?).ok()?;
+        Some(self.notation.select(both(UNICODE_DIGITS[index], digit)))
     }
-    // Unlike everything else, a half-width mark gets a space when nothing
-    // precedes it, and none after Bopomofo.
-    if let Some(mark) = half_width_mark(current) {
-        if previous == State::Initial {
-            output.push(' ');
+
+    fn push_letter(&mut self, letter: char) -> bool {
+        if !letter.is_ascii_alphabetic() {
+            return false;
         }
-        output.push_str(notation.pick(mark));
-        return State::Word;
+        if letter.is_ascii_uppercase() {
+            self.braille.push(self.notation.capital_sign());
+        }
+        let letter = letter.to_ascii_lowercase();
+        let alphabet_index = usize::from(letter as u8 - b'a');
+        let cell = both(UNICODE_LETTERS[alphabet_index], letter);
+        self.braille.push(self.notation.select(cell));
+        true
     }
 
-    if previous != State::Initial {
-        output.push(' ');
+    fn push_half_width_mark(&mut self, mark: char) -> bool {
+        let Some(cells) = half_width_mark(mark) else {
+            return false;
+        };
+        self.braille.push_str(self.notation.select(cells));
+        true
     }
-    if let Some(digit) = encode_digit(current, notation) {
-        output.extend([notation.number_sign(), digit]);
-        State::Number
-    } else if push_letter(current, notation, output).is_some() {
-        State::Word
-    } else {
-        output.push(current);
-        State::Initial
-    }
-}
-
-/// Encodes a digit or a mark inside a number and returns the remaining text.
-fn continue_number<'a>(text: &'a str, notation: Notation, output: &mut String) -> Option<&'a str> {
-    if let Some(digit) = text.chars().next().and_then(|c| encode_digit(c, notation)) {
-        output.push(digit);
-        return Some(&text[1..]);
-    }
-    let (braille, rest) = NUMBER_MARKS
-        .iter()
-        .find_map(|&(mark, braille)| Some((braille, text.strip_prefix(mark)?)))?;
-    output.push_str(notation.pick(braille));
-    Some(rest)
-}
-
-fn encode_digit(digit: char, notation: Notation) -> Option<char> {
-    let index = usize::try_from(digit.to_digit(10)?).ok()?;
-    Some(notation.pick((DIGITS[index], digit)))
-}
-
-fn push_letter(letter: char, notation: Notation, output: &mut String) -> Option<()> {
-    if !letter.is_ascii_alphabetic() {
-        return None;
-    }
-    if letter.is_ascii_uppercase() {
-        output.push(notation.capital_sign());
-    }
-    let letter = letter.to_ascii_lowercase();
-    let index = usize::try_from(u32::from(letter) - u32::from('a')).ok()?;
-    output.push(notation.pick((LETTERS[index], letter)));
-    Some(())
-}
-
-fn push_half_width_mark(mark: char, notation: Notation, output: &mut String) -> Option<()> {
-    output.push_str(notation.pick(half_width_mark(mark)?));
-    Some(())
 }
 
 #[cfg(test)]
@@ -405,7 +457,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn syllables_numbers_and_words() {
+    fn converts_syllables_numbers_and_words() {
         for (text, braille) in [
             ("ㄘ", "⠚⠱⠄"),
             ("ㄙ", "⠑⠱⠄"),
@@ -441,10 +493,8 @@ mod tests {
         }
     }
 
-    /// Expected values are the output of the original C++ converter. The rows
-    /// cover every symbol of its tables.
     #[test]
-    fn every_symbol_in_both_notations() {
+    fn every_symbol_matches_the_original_converter() {
         for (text, unicode, ascii) in [
             (
                 "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ",
@@ -525,7 +575,7 @@ mod tests {
     }
 
     #[test]
-    fn ascii_notation() {
+    fn ascii_notation_uses_ascii_cells() {
         for (text, braille) in [("ㄊㄞˊ", "fw1"), ("Ab3", ",ab #3"), ("AbC", ",ab,c")] {
             assert_eq!(encode(text, Ascii), braille);
         }
@@ -547,14 +597,14 @@ mod tests {
 
     #[test]
     fn a_syllable_takes_surrounding_blanks_within_its_length() {
-        for (text, rest) in [
+        for (text, expected_unread) in [
             ("\nㄅ", ""),
             ("ㄅ\tㄆ", "ㄆ"),
             ("ㄅ    ㄆ", " ㄆ"),
             ("ㄒㄧㄢˊ ", " "),
         ] {
-            let (_, remaining) = Syllable::parse(text).unwrap();
-            assert_eq!(remaining, rest, "{text:?}");
+            let (_, unread) = Syllable::parse(text).unwrap();
+            assert_eq!(unread, expected_unread, "{text:?}");
         }
     }
 
@@ -564,7 +614,7 @@ mod tests {
             "", "  ", "ABC", "ㄓB", "ㄓㄨ1", "ㄅㄆ", "ㄧㄅ", "ㄧㄧ", "ㄚㄚ", "ㄚㄧ", "ㄧㄜ",
             "ㄧㄦ", "ㄨㄝ", "ㄩㄚ", "ㄚˊˇ", "ˊ",
         ] {
-            let whole = Syllable::parse(text).is_some_and(|(_, rest)| rest.is_empty());
+            let whole = Syllable::parse(text).is_some_and(|(_, unread)| unread.is_empty());
             assert!(!whole, "{text}");
         }
     }

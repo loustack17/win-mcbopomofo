@@ -1,15 +1,12 @@
-//! Parses the files that the user edits. Phrases and exclusions are lines of a
-//! value followed by its reading; replacements are a value followed by what to
-//! show instead. Columns are separated by spaces and tabs. Lines beginning with
-//! `#` are comments, and lines with a single column are ignored.
+//! The files that the user edits, with columns separated by spaces or tabs and
+//! `#` starting a comment line. Lines with a single column are ignored.
 
 use std::collections::HashMap;
 
 const BLANKS: [char; 2] = [' ', '\t'];
 
-/// The lines with content, without leading blanks. A NUL rejects the whole text,
-/// except one at the very end.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
+/// A NUL anywhere but at the very end rejects the whole text.
+fn content_lines(text: &str) -> impl Iterator<Item = &str> {
     let text = text.strip_suffix('\0').unwrap_or(text);
     let text = if text.contains('\0') { "" } else { text };
     text.split(['\r', '\n'])
@@ -17,24 +14,20 @@ fn lines(text: &str) -> impl Iterator<Item = &str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// Values by reading, in file order. The reading is the last column, so that a
-/// value may contain blanks.
 #[derive(Debug, Default)]
-pub struct Phrases(HashMap<Box<str>, Vec<Box<str>>>);
+pub struct PhrasesByReading(HashMap<Box<str>, Vec<Box<str>>>);
 
-impl Phrases {
-    pub fn parse(data: &[u8]) -> Self {
-        let text = String::from_utf8_lossy(data);
+impl PhrasesByReading {
+    pub fn parse(file_content: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(file_content);
         let mut phrases = Self::default();
-        for line in lines(&text) {
+        for line in content_lines(&text) {
+            // The reading is the last column, so a value may contain blanks.
             let line = line.trim_end_matches(BLANKS);
             if let Some((value, reading)) = line.rsplit_once(BLANKS) {
                 let value = value.trim_end_matches(BLANKS);
-                phrases
-                    .0
-                    .entry(reading.into())
-                    .or_default()
-                    .push(value.into());
+                let values = phrases.0.entry(reading.into()).or_default();
+                values.push(value.into());
             }
         }
         phrases
@@ -45,27 +38,22 @@ impl Phrases {
     }
 }
 
-/// The first replacement of each value. The replacement is the rest of the line.
 #[derive(Debug, Default)]
 pub struct Replacements(HashMap<Box<str>, Box<str>>);
 
 impl Replacements {
-    pub fn parse(data: &[u8]) -> Self {
-        let text = String::from_utf8_lossy(data);
+    pub fn parse(file_content: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(file_content);
         let mut replacements = Self::default();
-        for line in lines(&text) {
-            let Some((value, rest)) = line.split_once(BLANKS) else {
+        for line in content_lines(&text) {
+            let Some((value, after_value)) = line.split_once(BLANKS) else {
                 continue;
             };
-            let rest = rest.trim_start_matches(BLANKS);
-            let replacement = rest.trim_end_matches(BLANKS);
-            if replacement.is_empty() {
-                continue;
+            let replacement = after_value.trim_matches(BLANKS);
+            if !replacement.is_empty() {
+                let entry = replacements.0.entry(value.into());
+                entry.or_insert_with(|| replacement.into());
             }
-            replacements
-                .0
-                .entry(value.into())
-                .or_insert_with(|| replacement.into());
         }
         replacements
     }
@@ -80,7 +68,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn phrase_lines() {
+    fn a_phrase_line_ends_with_its_reading() {
         for (text, reading, expected) in [
             (
                 "value1 reading1\nvalue2 \nvalue3 reading2",
@@ -101,7 +89,6 @@ mod tests {
             ),
             ("value1 \t 2   key\n", "key", &["value1 \t 2"]),
             ("  # value key\n", "key", &[]),
-            // There are no comments after content.
             (
                 "value1 \t key1  # comment",
                 "comment",
@@ -113,14 +100,18 @@ mod tests {
             ("a key\n\0b key\n", "key", &[]),
             ("", "key", &[]),
         ] {
-            let phrases = Phrases::parse(text.as_bytes());
-            let values: Vec<&str> = phrases.values(reading).iter().map(|v| &**v).collect();
+            let phrases = PhrasesByReading::parse(text.as_bytes());
+            let values: Vec<&str> = phrases
+                .values(reading)
+                .iter()
+                .map(|value| &**value)
+                .collect();
             assert_eq!(values, expected, "{text:?}");
         }
     }
 
     #[test]
-    fn replacement_lines() {
+    fn the_first_replacement_of_a_value_wins() {
         for (text, value, expected) in [
             ("key value\nkey2\nkey3 value3", "key", Some("value")),
             ("key value\nkey2\nkey3 value3", "key2", None),

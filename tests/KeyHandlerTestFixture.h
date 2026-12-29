@@ -66,7 +66,6 @@ class TestUserPhraseAdder : public UserPhraseAdder {
                         const std::string_view&) override {}
 };
 
-// Drives a KeyHandler with the standard layout and an in-memory dictionary.
 class KeyHandlerTest : public ::testing::Test {
  protected:
   template <size_t N>
@@ -79,7 +78,6 @@ class KeyHandlerTest : public ::testing::Test {
         std::make_unique<TestLocalizedStrings>());
   }
 
-  // Types the keys into an empty composing buffer.
   void enter(const std::string& keys) {
     keyHandler_->reset();
     state_ = std::make_unique<InputStates::Empty>();

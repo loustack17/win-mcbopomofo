@@ -3,10 +3,6 @@
 
 #include <gtest/gtest.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -34,7 +30,6 @@ class UserPhraseFilesTest : public ::testing::Test {
     std::filesystem::remove_all(directory_, ignored);
   }
 
-  // Returns the UTF-8 path that the engine expects.
   std::string Write(const std::string& name, const std::string& content) {
     const auto path = directory_ / std::filesystem::u8path(name);
     std::ofstream(path, std::ios::binary) << content;
@@ -131,8 +126,7 @@ TEST_F(UserPhraseFilesTest, LoadedFilesCanBeReplacedAndTruncated) {
                       << error.message();
 
   std::ofstream truncated(std::filesystem::u8path(excluded), std::ios::trunc);
-  const DWORD lastError = ::GetLastError();
-  EXPECT_TRUE(truncated.is_open()) << "GetLastError " << lastError;
+  EXPECT_TRUE(truncated.is_open());
 }
 #endif
 

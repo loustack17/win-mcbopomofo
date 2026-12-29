@@ -35,15 +35,10 @@
 
 namespace McBopomofo {
 
-// The input method's language model: the primary dictionary combined with the
-// user's phrases, exclusions and replacements. The work is done in Rust
-// (rust/src/dictionary.rs).
-//
-// McBopomofoLM does not watch the user files. Its owner tells it to reload
-// them.
+// The primary dictionary combined with the user's phrases, exclusions and
+// replacements. It does not watch the user files: its owner reloads them.
 class McBopomofoLM : public Formosa::Gramambular2::LanguageModel {
  public:
-  // The score of a user phrase that does not compete with a dictionary entry.
   static constexpr double kUserUnigramScore = 0;
 
   McBopomofoLM();
@@ -53,19 +48,17 @@ class McBopomofoLM : public Formosa::Gramambular2::LanguageModel {
   McBopomofoLM& operator=(const McBopomofoLM&) = delete;
   McBopomofoLM& operator=(McBopomofoLM&&) = delete;
 
-  // Loads (or reloads) a data file. A nullptr keeps the current data.
+  // A nullptr keeps the current data.
   void loadLanguageModel(const char* languageModelDataPath);
   void loadAssociatedPhrasesV2(const char* associatedPhrasesPath);
 
   bool isDataModelLoaded() const;
 
-  // Loads (or reloads) the user files. A nullptr unloads that file.
+  // A nullptr unloads that file.
   void loadUserPhrases(const char* userPhrasesDataPath,
                        const char* excludedPhrasesDataPath);
   void loadPhraseReplacementMap(const char* phraseReplacementPath);
 
-  // Returns a list of unigrams for the reading. For example, if the reading is
-  // "ㄇㄚ", the return may be [unigram("嗎"), unigram("媽") and so on.
   std::vector<Formosa::Gramambular2::LanguageModel::Unigram> getUnigrams(
       const std::string& key) override;
 
@@ -82,11 +75,9 @@ class McBopomofoLM : public Formosa::Gramambular2::LanguageModel {
   void setExternalConverter(
       std::function<std::string(const std::string&)> externalConverter);
 
-  // Returns the expansion of a macro, or the input if it is not one.
   std::string convertMacro(const std::string& input) const;
 
-  // Methods to allow loading in-memory data for testing purposes. The data is
-  // copied.
+  // The data is copied.
   void loadLanguageModel(const char* data, size_t length);
   void loadAssociatedPhrasesV2(const char* data, size_t length);
   void loadUserPhrases(const char* data, size_t length);

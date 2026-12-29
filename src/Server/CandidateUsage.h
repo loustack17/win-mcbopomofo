@@ -30,12 +30,10 @@
 
 namespace McBopomofo {
 
-// C++ interface to the Rust implementation in rust/src/candidate_usage.rs.
 class CandidateUsage {
  public:
   CandidateUsage();
 
-  // Sets the file and loads the existing counts from it.
   void setPath(const std::filesystem::path& path);
 
   // Deleting the file while running clears the counts at the next record().

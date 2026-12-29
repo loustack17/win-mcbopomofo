@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-alpha.5
+
+Test build from the `rust` branch.
+
+- Restructure the Rust modules for readability with unchanged behavior.
+
 ## 2.0.0-alpha.4
 
 Test build from the `rust` branch.

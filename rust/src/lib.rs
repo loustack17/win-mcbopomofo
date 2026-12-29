@@ -1,9 +1,5 @@
-//! Rust components of Win-McBopomofo.
-//!
-//! All Rust code linked into one C++ executable lives in this crate, because
-//! linking several Rust static libraries would duplicate the standard library.
-//! The C ABI in `ffi` is the only interface. Unsafe code is confined to `ffi`, `icu`
-//! and the memory map in `table`.
+//! All Rust linked into one C++ executable lives in this crate, because several
+//! Rust static libraries would duplicate the standard library.
 
 mod annotation;
 mod associated_phrases;
@@ -14,5 +10,5 @@ mod ffi;
 mod icu;
 mod macros;
 mod numbers;
-mod table;
+mod phrase_table;
 mod user_phrases;

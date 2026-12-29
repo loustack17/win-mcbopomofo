@@ -21,8 +21,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // OTHER DEALINGS IN THE SOFTWARE.
 
-// Typed keys reaching the features implemented in Rust, through KeyHandler.
-
 #include <gtest/gtest.h>
 
 #include <ctime>
@@ -53,12 +51,16 @@ _punctuation_< ， 0.0
 constexpr char kNiHao[] = "su3cl3";
 constexpr char kJinTian[] = "rup wu0 ";
 
+std::string CurrentRocYear() {
+  const std::time_t now = std::time(nullptr);
+  const int year = std::localtime(&now)->tm_year + 1900;
+  return "民國" + std::to_string(year - 1911) + "年";
+}
+
 class MigratedFeaturesTest : public KeyHandlerTest {
  protected:
   void SetUp() override { keyHandler_ = makeKeyHandler(kModel); }
 
-  // Types "，你好", with the punctuation as a node of its own, and returns what
-  // Ctrl+Enter commits.
   std::string brailleOutput(KeyHandlerCtrlEnter behavior) {
     keyHandler_->setCtrlEnterKeyBehavior(behavior);
     enter(kNiHao);
@@ -105,7 +107,6 @@ TEST_F(MigratedFeaturesTest, CtrlEnterCommitsBraille) {
 }
 
 TEST_F(MigratedFeaturesTest, NumberCandidatesFollowTypingAndBackspace) {
-  // Dictionary entries come before the Suzhou numeral, without duplicates.
   const Values twelve = {"一十二", "壹拾貳", "XII",         "Ⅻ",
                          "ⅻ",      "⑫",      "〡二\n十單位"};
   startNumberInput();
@@ -143,12 +144,17 @@ TEST_F(MigratedFeaturesTest, NumberInputStopsAt21Digits) {
 }
 
 TEST_F(MigratedFeaturesTest, DictionaryMacrosAreExpandedOrHidden) {
-  const std::time_t now = std::time(nullptr);
-  const int rocYear = std::localtime(&now)->tm_year + 1900 - 1911;
+  // Typing expands the macro, and the year may change meanwhile.
+  const std::string yearBefore = CurrentRocYear();
   enter(kJinTian);
   press(Key::namedKey(Key::KeyName::HOME));
-  EXPECT_EQ(values(),
-            (Values{"今天", "民國" + std::to_string(rocYear) + "年", "今"}));
+  const Values offered = values();
+  const std::string yearAfter = CurrentRocYear();
+  ASSERT_EQ(offered.size(), 3u);
+  EXPECT_EQ(offered[0], "今天");
+  EXPECT_TRUE(offered[1] == yearBefore || offered[1] == yearAfter)
+      << offered[1];
+  EXPECT_EQ(offered[2], "今");
 }
 
 }  // namespace

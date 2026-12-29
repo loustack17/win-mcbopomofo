@@ -34,8 +34,8 @@ local investigation and are not registered in CTest.
 
 When adding a new test:
 
-- Place integration regressions in the root `tests/` directory and component tests beside the component.
-- Register the test target with CTest so the root test run includes it. Reuse the owning component's test framework and target.
+- Place integration regressions in the root `tests/` directory and component tests beside the component. Rust module tests stay in their module.
+- Register C++ test targets with CTest so the root test run includes it. Reuse the owning component's test framework and target.
 
 ## 3. Test Naming and Scope
 
@@ -94,10 +94,9 @@ If `ctest` fails to resolve Windows executable paths correctly in certain enviro
 For a feature or fix to be considered complete, it must at least meet the following:
 
 1. Corresponding tests exist.
-2. Tests are located in the `tests/` directory.
-3. Tests are added to CMake.
-4. Tests pass in the local build.
-5. If changes affect existing behavior, relevant old tests must also remain passing.
+2. C++ tests are located in the `tests/` directory and added to CMake. Rust tests are located in their module.
+3. `ctest` and `cargo test` pass in the local build.
+4. If changes affect existing behavior, relevant old tests must also remain passing.
 
 ## 6. Recommended Practices
 
