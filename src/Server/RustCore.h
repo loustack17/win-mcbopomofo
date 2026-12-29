@@ -120,6 +120,37 @@ McbAnnotationFlags mcb_annotator_annotate(const void* annotator,
                                           McbUtf8Slice reading,
                                           McbTextReceiver receiver);
 
+enum McbKeyboardLayout {
+  kMcbLayoutStandard,
+  kMcbLayoutETen,
+  kMcbLayoutHsu,
+  kMcbLayoutETen26,
+  kMcbLayoutIBM,
+  kMcbLayoutHanyuPinyin,
+};
+
+// Describes the syllable of an unfinished reading.
+struct McbReadingState {
+  bool isEmpty;
+  bool hasTone;
+  bool hasToneOnly;
+};
+
+// Starts on the Standard layout.
+void* mcb_reading_new();
+void mcb_reading_free(void* reading);
+void mcb_reading_set_layout(void* reading, McbKeyboardLayout layout);
+bool mcb_reading_accepts(const void* reading, char key);
+// Returns false, changing nothing, when the key is not accepted.
+bool mcb_reading_push(void* reading, char key);
+void mcb_reading_backspace(void* reading);
+void mcb_reading_clear(void* reading);
+McbReadingState mcb_reading_state(const void* reading);
+void mcb_reading_display_text(const void* reading, McbTextReceiver receiver);
+void mcb_reading_syllable(const void* reading, McbTextReceiver receiver);
+// The syllables of the reading are joined by '-'.
+void mcb_bopomofo_to_pinyin(McbUtf8Slice reading, McbTextReceiver receiver);
+
 }  // extern "C"
 
 namespace McBopomofo {

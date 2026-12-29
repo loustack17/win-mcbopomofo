@@ -9,7 +9,7 @@ add_library(McBopomofoEngine STATIC
     ${ENGINE_DIR}/UserOverrideModel.cpp
     ${ENGINE_DIR}/UTF8Helper.cpp
     ${ENGINE_DIR}/gramambular2/reading_grid.cpp
-    ${ENGINE_DIR}/Mandarin/Mandarin.cpp
+    ${SERVER_DIR}/BopomofoReading.cpp
     ${SERVER_DIR}/CandidateUsage.cpp
     ${SERVER_DIR}/InputState.cpp
     ${SERVER_DIR}/KeyHandler.cpp
@@ -26,7 +26,6 @@ target_include_directories(McBopomofoEngine PUBLIC
     ${SERVER_DIR} # For sibling utility folders
     ${ENGINE_DIR}
     ${ENGINE_DIR}/gramambular2
-    ${ENGINE_DIR}/Mandarin
     ${CMAKE_SOURCE_DIR}/src/Common
     ${CMAKE_SOURCE_DIR}/third_party/OpenCC/src
 )

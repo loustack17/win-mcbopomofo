@@ -179,20 +179,7 @@ void Settings::save() {
 void Settings::applyTo(InputController& controller) {
   controller.setInputMode(inputMode_);
 
-  const Formosa::Mandarin::BopomofoKeyboardLayout* layout =
-      Formosa::Mandarin::BopomofoKeyboardLayout::StandardLayout();
-  if (keyboardLayout_ == "ETen")
-    layout = Formosa::Mandarin::BopomofoKeyboardLayout::ETenLayout();
-  else if (keyboardLayout_ == "Hsu")
-    layout = Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout();
-  else if (keyboardLayout_ == "ETen26")
-    layout = Formosa::Mandarin::BopomofoKeyboardLayout::ETen26Layout();
-  else if (keyboardLayout_ == "HanyuPinyin")
-    layout = Formosa::Mandarin::BopomofoKeyboardLayout::HanyuPinyinLayout();
-  else if (keyboardLayout_ == "IBM")
-    layout = Formosa::Mandarin::BopomofoKeyboardLayout::IBMLayout();
-
-  controller.setKeyboardLayout(layout);
+  controller.setKeyboardLayout(KeyboardLayoutFromName(keyboardLayout_));
 
   controller.setSelectPhraseAfterCursorAsCandidate(
       selectPhraseAfterCursorAsCandidate_);

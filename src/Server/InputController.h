@@ -58,8 +58,7 @@ class InputController {
 
   // Settings passthrough
   void setInputMode(InputMode mode);
-  void setKeyboardLayout(
-      const Formosa::Mandarin::BopomofoKeyboardLayout* layout);
+  void setKeyboardLayout(KeyboardLayout layout);
   void setSelectPhraseAfterCursorAsCandidate(bool flag);
   void setMoveCursorAfterSelection(bool flag);
   void setPutLowercaseLettersToComposingBuffer(bool flag);

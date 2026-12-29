@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-alpha.6
+
+Test build from the `rust` branch.
+
+- Move Bopomofo composition (keyboard layouts and Hanyu Pinyin) to Rust with unchanged input behavior.
+- Switching from the Hanyu Pinyin layout to a Bopomofo layout now takes effect without restarting the input method.
+- Switching to or from Hanyu Pinyin discards the unfinished reading, and applying settings without changing the layout keeps it.
+
 ## 2.0.0-alpha.5
 
 Test build from the `rust` branch.

@@ -29,12 +29,12 @@
 #include <string>
 #include <vector>
 
+#include "BopomofoReading.h"
 #include "CandidateUsage.h"
 #include "DictionaryService.h"
 #include "InputMode.h"
 #include "InputState.h"
 #include "Key.h"
-#include "Mandarin/Mandarin.h"
 #include "UserOverrideModel.h"
 #include "gramambular2/language_model.h"
 #include "gramambular2/reading_grid.h"
@@ -143,8 +143,7 @@ class KeyHandler {
 
   McBopomofo::InputMode inputMode();
   void setInputMode(McBopomofo::InputMode mode);
-  void setKeyboardLayout(
-      const Formosa::Mandarin::BopomofoKeyboardLayout* layout);
+  void setKeyboardLayout(KeyboardLayout layout);
   void setSelectPhraseAfterCursorAsCandidate(bool flag);
   void setMoveCursorAfterSelection(bool flag);
   void setPutLowercaseLettersToComposingBuffer(bool flag);
@@ -249,7 +248,7 @@ class KeyHandler {
 
   UserOverrideModel userOverrideModel_;
   CandidateUsage candidateUsage_;
-  Formosa::Mandarin::BopomofoReadingBuffer reading_;
+  BopomofoReading reading_;
   Formosa::Gramambular2::ReadingGrid::WalkResult latestWalk_;
   DictionaryServices dictionaryServices_;
 

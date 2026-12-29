@@ -972,8 +972,7 @@ void InputController::setInputMode(InputMode mode) {
   keyHandler_->setInputMode(mode);
 }
 
-void InputController::setKeyboardLayout(
-    const Formosa::Mandarin::BopomofoKeyboardLayout* layout) {
+void InputController::setKeyboardLayout(KeyboardLayout layout) {
   keyHandler_->setKeyboardLayout(layout);
 }
 

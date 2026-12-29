@@ -413,15 +413,13 @@ TEST_F(DirectPunctuationTest, PunctuationInsideChineseKeepsComposition) {
 }
 
 TEST_F(DirectPunctuationTest, HsuPunctuationCommitsImmediately) {
-  controller->setKeyboardLayout(
-      Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout());
+  controller->setKeyboardLayout(KeyboardLayout::Hsu);
   EXPECT_TRUE(controller->handleKey(Key::asciiKey(',', false, false)));
   EXPECT_EQ(ui->committedString, "，");
 }
 
 TEST_F(DirectPunctuationTest, UnchangedHsuHalfWidthPunctuationPassesToHost) {
-  controller->setKeyboardLayout(
-      Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout());
+  controller->setKeyboardLayout(KeyboardLayout::Hsu);
   controller->setHalfWidthPunctuationEnabled(true);
   EXPECT_FALSE(controller->handleKey(Key::asciiKey(',', false, false)));
   EXPECT_TRUE(ui->committedString.empty());
@@ -487,8 +485,7 @@ class ShiftLetterTest : public DirectPunctuationTest {
 
 class KeyboardLayoutTest
     : public ShiftLetterTest,
-      public ::testing::WithParamInterface<
-          const Formosa::Mandarin::BopomofoKeyboardLayout*> {
+      public ::testing::WithParamInterface<KeyboardLayout> {
  protected:
   void SetUp() override {
     ShiftLetterTest::SetUp();
@@ -496,14 +493,11 @@ class KeyboardLayoutTest
   }
 
   std::string literalDigits() const {
-    using Formosa::Mandarin::BopomofoKeyboardLayout;
-    if (GetParam() == BopomofoKeyboardLayout::StandardLayout() ||
-        GetParam() == BopomofoKeyboardLayout::IBMLayout()) {
+    if (GetParam() == KeyboardLayout::Standard ||
+        GetParam() == KeyboardLayout::IBM) {
       return "";
     }
-    return GetParam() == BopomofoKeyboardLayout::ETenLayout()
-               ? "56"
-               : "0123456789";
+    return GetParam() == KeyboardLayout::ETen ? "56" : "0123456789";
   }
 
   Key digitKey(char digit, bool numberPad = false) {
@@ -513,14 +507,26 @@ class KeyboardLayoutTest
     return mapIpcKey(payload);
   }
 
+  static std::string keysForNi(KeyboardLayout layout) {
+    switch (layout) {
+      case KeyboardLayout::Standard:
+        return "su3";
+      case KeyboardLayout::ETen:
+        return "ne3";
+      case KeyboardLayout::Hsu:
+        return "nef";
+      case KeyboardLayout::ETen26:
+        return "nej";
+      case KeyboardLayout::IBM:
+        return "7a,";
+      case KeyboardLayout::HanyuPinyin:
+        return "ni3";
+    }
+    return "";
+  }
+
   void composeChineseForLayout() {
-    using Formosa::Mandarin::BopomofoKeyboardLayout;
-    using Formosa::Mandarin::BopomofoSyllable;
-    const std::string keys =
-        GetParam() == BopomofoKeyboardLayout::HanyuPinyinLayout()
-            ? "ni3"
-            : GetParam()->keySequenceFromSyllable(
-                  BopomofoSyllable::FromComposedString("ㄋㄧˇ"));
+    const std::string keys = keysForNi(GetParam());
     ASSERT_FALSE(keys.empty());
     for (char key : keys) {
       ASSERT_TRUE(controller->handleKey(Key::asciiKey(key)));
@@ -727,8 +733,7 @@ TEST_P(KeyboardLayoutTest, NumberPadDigitsKeepExistingCompositionBehavior) {
 }
 
 TEST_F(ShiftLetterTest, TopRowDigitDoesNotCommitUnfinishedHsuReading) {
-  controller->setKeyboardLayout(
-      Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout());
+  controller->setKeyboardLayout(KeyboardLayout::Hsu);
   ASSERT_TRUE(controller->handleKey(Key::asciiKey('b')));
   ASSERT_EQ(ui->lastState.composingBuffer, "ㄅ");
   for (char digit = '0'; digit <= '9'; ++digit) {
@@ -740,16 +745,11 @@ TEST_F(ShiftLetterTest, TopRowDigitDoesNotCommitUnfinishedHsuReading) {
 }
 INSTANTIATE_TEST_SUITE_P(
     AllLayouts, KeyboardLayoutTest,
-    ::testing::Values(
-        Formosa::Mandarin::BopomofoKeyboardLayout::StandardLayout(),
-        Formosa::Mandarin::BopomofoKeyboardLayout::ETenLayout(),
-        Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout(),
-        Formosa::Mandarin::BopomofoKeyboardLayout::ETen26Layout(),
-        Formosa::Mandarin::BopomofoKeyboardLayout::IBMLayout(),
-        Formosa::Mandarin::BopomofoKeyboardLayout::HanyuPinyinLayout()),
-    [](const ::testing::TestParamInfo<
-        const Formosa::Mandarin::BopomofoKeyboardLayout*>& info) {
-      return info.param->name();
+    ::testing::Values(KeyboardLayout::Standard, KeyboardLayout::ETen,
+                      KeyboardLayout::Hsu, KeyboardLayout::ETen26,
+                      KeyboardLayout::IBM, KeyboardLayout::HanyuPinyin),
+    [](const ::testing::TestParamInfo<KeyboardLayout>& info) {
+      return std::string(KeyboardLayoutName(info.param));
     });
 
 TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
@@ -777,12 +777,9 @@ TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
 // TopRowDigitsCommitFromEmptyState), including when pending Chinese exists, so
 // the digit is consumed exactly once and never reaches the error path.
 TEST_F(BugReproTest, NumberRowCommitsForLayoutsWithoutNumberKeys) {
-  const Formosa::Mandarin::BopomofoKeyboardLayout* layouts[] = {
-      Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout(),
-      Formosa::Mandarin::BopomofoKeyboardLayout::ETen26Layout(),
-  };
+  const KeyboardLayout layouts[] = {KeyboardLayout::Hsu, KeyboardLayout::ETen26};
 
-  for (const auto* layout : layouts) {
+  for (const auto layout : layouts) {
     keyHandler->setKeyboardLayout(layout);
 
     for (char digit = '0'; digit <= '9'; ++digit) {
