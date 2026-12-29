@@ -54,13 +54,17 @@ impl<'a> TypedNumber<'a> {
 
 /// Adds the words the dictionary has for the number to its numerals, ahead of
 /// the Suzhou numeral.
-pub fn candidates_with_words(typed: &str, dictionary: &Dictionary) -> Vec<String> {
+pub fn candidates_with_words(
+    typed: &str,
+    dictionary: &Dictionary,
+    clock: impl Fn() -> Timestamp,
+) -> Vec<String> {
     let mut candidates = numerals(typed);
     let Some(suzhou) = candidates.pop() else {
         return candidates;
     };
     let reading = format!("_number_{typed}");
-    for word in dictionary.unigrams(&reading, Timestamp::now) {
+    for word in dictionary.unigrams(&reading, clock) {
         if !candidates.contains(&word.value) {
             candidates.push(word.value);
         }
@@ -312,7 +316,7 @@ _number_1 壹 -2
 ";
         let mut dictionary = Dictionary::default();
         dictionary.load(DictionaryFile::Model, TextSource::Memory(MODEL.as_bytes()));
-        let result = candidates_with_words("1", &dictionary);
+        let result = candidates_with_words("1", &dictionary, || Timestamp::from_millis(0.0));
         assert_eq!(result, ["一", "壹", "I", "Ⅰ", "ⅰ", "①", "〡單位"]);
     }
 

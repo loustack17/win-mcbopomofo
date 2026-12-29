@@ -3,7 +3,7 @@
 
 use crate::code_page;
 use crate::dictionary::Dictionary;
-use crate::icu::Transliterator;
+use crate::icu::{Timestamp, Transliterator};
 use crate::numbers;
 
 const ESCAPE: u8 = 0x1B;
@@ -70,10 +70,15 @@ impl InputMode {
         }
     }
 
-    pub fn candidates(self, dictionary: &Dictionary, typed: &str) -> Vec<String> {
+    pub fn candidates(
+        self,
+        dictionary: &Dictionary,
+        typed: &str,
+        clock: impl Fn() -> Timestamp,
+    ) -> Vec<String> {
         match self {
             Self::Big5 => Vec::new(),
-            Self::Number => numbers::candidates_with_words(typed, dictionary),
+            Self::Number => numbers::candidates_with_words(typed, dictionary, clock),
             Self::IcuTransform => transliterations(typed),
         }
     }
@@ -227,7 +232,8 @@ mod tests {
     #[test]
     fn text_is_transliterated_into_each_script_up_to_its_length_limit() {
         let transform = |typed: &str, key| press(InputMode::IcuTransform, typed, 0, key);
-        let candidates = InputMode::IcuTransform.candidates(&Dictionary::default(), "ka");
+        let candidates = InputMode::IcuTransform
+            .candidates(&Dictionary::default(), "ka", || Timestamp::from_millis(0.0));
         assert_eq!(candidates.len(), TRANSFORMS.len());
         assert_eq!(candidates[..3], ["か", "カ", "카"]);
         assert_eq!(typed_text(transform(&"a".repeat(100), b'a')).len(), 101);

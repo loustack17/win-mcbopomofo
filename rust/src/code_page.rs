@@ -55,6 +55,8 @@ mod tests {
         assert_eq!(big5_character(0xA4A4), Some('中'));
         assert_eq!(big5_character(0xA4E5), Some('文'));
         assert_eq!(big5_character(0x0041), Some('A'));
+        // Windows keeps this range for user-defined characters. HKSCS has 㗎 here.
+        assert_eq!(big5_character(0x9DEE), Some('\u{ECD0}'));
         // NUL, two single-byte characters, and two codes without a character.
         for code in [0x0000, 0x4141, 0xA400, 0xFFFF] {
             assert_eq!(big5_character(code), None, "{code:04x}");

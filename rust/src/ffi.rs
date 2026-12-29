@@ -809,7 +809,7 @@ pub unsafe extern "C" fn mcb_input_mode_press(
         Outcome::Refused => FfiModeOutcome::Refused,
         Outcome::Changed(changed) => {
             text.send(&changed);
-            for candidate in mode.candidates(dictionary, &changed) {
+            for candidate in mode.candidates(dictionary, &changed, Timestamp::now) {
                 candidates.send(&candidate);
             }
             FfiModeOutcome::Changed
