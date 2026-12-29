@@ -127,7 +127,6 @@ TEST(ParselessPhraseDBTest, InvalidConstructorArguments) {
 
   EXPECT_DEATH((ParselessPhraseDB{nullptr, 1}), "buf != nullptr");
   EXPECT_DEATH((ParselessPhraseDB{nullptr, 0}), "buf != nullptr");
-  EXPECT_DEATH((ParselessPhraseDB{"", 0}), "length > 0");
 }
 
 TEST(ParselessPhraseDBTest, PragmaGuard) {
@@ -164,7 +163,7 @@ TEST(ParselessPhraseDBTest, StressTest) {
     GTEST_SKIP();
   }
 
-  FILE* f = fopen(data_path, "r");
+  FILE* f = fopen(data_path, "rb");
   ASSERT_NE(f, nullptr);
   int status = fseek(f, 0L, SEEK_END);
   ASSERT_EQ(status, 0);

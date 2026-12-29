@@ -73,7 +73,7 @@ TEST(MemoryMappedFileTest, BasicFunctionalities) {
   MemoryMappedFile mf;
   ASSERT_EQ(mf.length(), 0);
   ASSERT_EQ(mf.data(), nullptr);
-  bool open_result = mf.open(tmp_file_path.c_str());
+  bool open_result = mf.open(tmp_file_path.string().c_str());
   ASSERT_TRUE(open_result);
 
   EXPECT_EQ(mf.length(), kBufSize);
@@ -88,7 +88,7 @@ TEST(MemoryMappedFileTest, BasicFunctionalities) {
   mf.close();
 
   MemoryMappedFile mf2;
-  open_result = mf2.open(tmp_file_path.c_str());
+  open_result = mf2.open(tmp_file_path.string().c_str());
   EXPECT_TRUE(open_result);
   EXPECT_TRUE(mf2.data() != nullptr);
 
@@ -101,7 +101,7 @@ TEST(MemoryMappedFileTest, BasicFunctionalities) {
   EXPECT_TRUE(mf4.data() != nullptr);
 
   // Flip a byte of the underlying file. The map should reflect that.
-  FILE* f = fopen(tmp_file_path.c_str(), "r+b");
+  FILE* f = fopen(tmp_file_path.string().c_str(), "r+b");
   EXPECT_NE(f, nullptr);
   EXPECT_NE(fputc(~buf[0], f), EOF);
   EXPECT_EQ(fclose(f), 0);
@@ -118,7 +118,7 @@ TEST(MemoryMappedFileTest, BasicFunctionalities) {
 
   // Opening a non-existence file.
   MemoryMappedFile mf5;
-  open_result = mf5.open(tmp_file_path.c_str());
+  open_result = mf5.open(tmp_file_path.string().c_str());
   EXPECT_FALSE(open_result);
   EXPECT_EQ(mf5.length(), 0);
   EXPECT_EQ(mf5.data(), nullptr);

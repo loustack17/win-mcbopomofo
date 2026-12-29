@@ -99,6 +99,33 @@ target_include_directories(MigratedFeaturesTest PRIVATE
 target_link_libraries(MigratedFeaturesTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
 add_test(NAME MigratedFeaturesTest COMMAND MigratedFeaturesTest)
 
+# Upstream engine tests. Upstream builds them as C++17, where u8 literals are
+# char. They read data.txt from the working directory and skip without it.
+set(ENGINE_DIR ${CMAKE_SOURCE_DIR}/src/Server/Engine)
+add_executable(EngineTest
+    ${ENGINE_DIR}/AssociatedPhrasesV2Test.cpp
+    ${ENGINE_DIR}/ByteBlockBackedDictionaryTest.cpp
+    ${ENGINE_DIR}/McBopomofoLMTest.cpp
+    ${ENGINE_DIR}/MemoryMappedFileTest.cpp
+    ${ENGINE_DIR}/ParselessLMTest.cpp
+    ${ENGINE_DIR}/ParselessPhraseDBTest.cpp
+    ${ENGINE_DIR}/PhraseReplacementMapTest.cpp
+    ${ENGINE_DIR}/UTF8HelperTest.cpp
+    ${ENGINE_DIR}/UserOverrideModelTest.cpp
+    ${ENGINE_DIR}/UserPhrasesLMTest.cpp
+    ${ENGINE_DIR}/VariantAnnotatorTest.cpp
+    ${ENGINE_DIR}/Mandarin/MandarinTest.cpp
+    ${ENGINE_DIR}/gramambular2/reading_grid_test.cpp)
+set_target_properties(EngineTest PROPERTIES CXX_STANDARD 17)
+target_link_libraries(EngineTest PRIVATE McBopomofoEngine gtest_main icuuc icuin)
+add_test(NAME EngineTest COMMAND EngineTest WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/data)
+
+add_executable(DictionaryDataTest tests/DictionaryDataTest.cpp tests/UserPhraseFilesTest.cpp)
+set_target_properties(DictionaryDataTest PROPERTIES CXX_STANDARD 17)
+target_compile_definitions(DictionaryDataTest PRIVATE WINMCBOPOMOFO_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+target_link_libraries(DictionaryDataTest PRIVATE McBopomofoEngine gtest_main icuuc icuin)
+add_test(NAME DictionaryDataTest COMMAND DictionaryDataTest)
+
 # Needs an installed server, so it is not registered with CTest.
 add_executable(InstalledSmokeTest tests/InstalledSmokeTest.cpp)
 target_link_libraries(InstalledSmokeTest PRIVATE Common)
