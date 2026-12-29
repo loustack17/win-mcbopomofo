@@ -48,7 +48,6 @@ struct McbTextReceiver {
   void* context;
 };
 
-void mcb_number_candidates(McbUtf8Slice number, McbTextReceiver receiver);
 bool mcb_expand_macro(McbUtf8Slice text, McbTextReceiver receiver);
 void mcb_bopomofo_to_braille(McbUtf8Slice text, bool ascii,
                              McbTextReceiver receiver);
@@ -97,6 +96,28 @@ void mcb_dictionary_associated_phrases(const void* dictionary,
                                        const McbUtf8Slice* readings,
                                        size_t readingCount,
                                        McbPhraseReceiver receiver);
+
+enum McbInputMode {
+  kMcbBig5Input,
+  kMcbNumberInput,
+  kMcbIcuTransformInput,
+};
+
+enum McbModeOutcome {
+  kMcbModeNotHandled,
+  kMcbModeRefused,
+  kMcbModeChanged,
+  kMcbModeCommitted,
+  kMcbModeFailed,
+  kMcbModeLeft,
+};
+
+// text receives the new typed text or the committed text, and candidates one
+// call for each candidate of the new text.
+McbModeOutcome mcb_input_mode_press(McbInputMode mode, const void* dictionary,
+                                    McbUtf8Slice typed, size_t shownCandidates,
+                                    char key, McbTextReceiver text,
+                                    McbTextReceiver candidates);
 
 enum McbAnnotationDatabase {
   kMcbPuaDatabase,

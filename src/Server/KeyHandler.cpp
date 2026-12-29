@@ -32,10 +32,7 @@
 #include <vector>
 
 #include "AssociatedPhrasesV2.h"
-#include "Big5Utils/Big5Utils.h"
-#include "IcuTransformInputHelper.h"
 #include "LanguageModelLoader.h"
-#include "NumberInputHelper.h"
 #include "RustCore.h"
 #include "UTF8Helper.h"
 #include "UTFHelper.h"
@@ -53,13 +50,60 @@ constexpr char kLetterPrefix[] = "_letter_";
 constexpr char kNumPadPrefix[] = "_numpad_";
 constexpr size_t kMinValidMarkingReadingCount = 2;
 constexpr size_t kMaxValidMarkingReadingCount = 8;
-constexpr size_t kMaxChineseNumberConversionDigits = 20;
-constexpr size_t kMaxRomanNumberConversionDigits = 4;
 
 constexpr int kUserOverrideModelCapacity = 500;
 constexpr double kObservedOverrideHalfLife = 5400.0;  // 1.5 hr.
 // Unigram whose score is below this shouldn't be put into user override model.
 constexpr double kNoOverrideThreshold = -8.0;
+
+static std::unique_ptr<InputState> BuildInputModeState(
+    McbInputMode mode, const std::string& typed,
+    std::vector<std::string> candidates) {
+  switch (mode) {
+    case kMcbBig5Input:
+      return std::make_unique<InputStates::Big5>(typed);
+    case kMcbNumberInput:
+      return std::make_unique<InputStates::NumberInput>(typed,
+                                                        std::move(candidates));
+    case kMcbIcuTransformInput:
+      return std::make_unique<InputStates::IcuTransformInput>(
+          typed, std::move(candidates));
+  }
+  return std::make_unique<InputStates::EmptyIgnoringPrevious>();
+}
+
+// Returns false when the key is left to the shown candidates.
+static bool PressInInputMode(McbInputMode mode, const void* dictionary,
+                             const std::string& typed, size_t shownCandidates,
+                             Key key,
+                             const KeyHandler::StateCallback& stateCallback,
+                             const KeyHandler::ErrorCallback& errorCallback) {
+  std::string text;
+  std::vector<std::string> candidates;
+  switch (mcb_input_mode_press(mode, dictionary, ToSlice(typed),
+                               shownCandidates, key.ascii, AppendTo(text),
+                               AppendTo(candidates))) {
+    case kMcbModeNotHandled:
+      return false;
+    case kMcbModeRefused:
+      errorCallback();
+      break;
+    case kMcbModeChanged:
+      stateCallback(BuildInputModeState(mode, text, std::move(candidates)));
+      break;
+    case kMcbModeCommitted:
+      stateCallback(std::make_unique<InputStates::Committing>(text));
+      break;
+    case kMcbModeFailed:
+      errorCallback();
+      stateCallback(std::make_unique<InputStates::Empty>());
+      break;
+    case kMcbModeLeft:
+      stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
+      break;
+  }
+  return true;
+}
 
 static bool MarkedPhraseExists(
     const std::shared_ptr<McBopomofoLM>& lm,
@@ -1228,164 +1272,24 @@ bool KeyHandler::handleNumberInput(Key key,
                                    McBopomofo::InputStates::NumberInput* state,
                                    StateCallback stateCallback,
                                    KeyHandler::ErrorCallback errorCallback) {
-  if (key.ascii == Key::ESC) {
-    stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-    return true;
-  }
-  if (key.isDeleteKeys()) {
-    std::string number = state->number;
-    if (!number.empty()) {
-      number = number.substr(0, number.length() - 1);
-      auto candidates =
-          NumberInputHelper::FillCandidatesWithNumber(number, lm_);
-      auto newState =
-          std::make_unique<InputStates::NumberInput>(number, candidates);
-      stateCallback(std::move(newState));
-      return true;
-    } else {
-      errorCallback();
-      return true;
-    }
-  }
-
-  if (key.ascii >= '0' && key.ascii <= '9') {
-    if (state->number.length() > kMaxChineseNumberConversionDigits) {
-      errorCallback();
-      return true;
-    }
-    std::string newNumber = state->number + key.ascii;
-    auto candidates =
-        NumberInputHelper::FillCandidatesWithNumber(newNumber, lm_);
-    auto newState =
-        std::make_unique<InputStates::NumberInput>(newNumber, candidates);
-    stateCallback(std::move(newState));
-    return true;
-  } else if (key.ascii == '.') {
-    if (state->number.find('.') != std::string::npos) {
-      errorCallback();
-      return true;
-    }
-    if (state->number.empty() ||
-        state->number.length() > kMaxChineseNumberConversionDigits) {
-      errorCallback();
-      return true;
-    }
-    std::string newNumber = state->number + key.ascii;
-    auto candidates =
-        NumberInputHelper::FillCandidatesWithNumber(newNumber, lm_);
-    auto newState =
-        std::make_unique<InputStates::NumberInput>(newNumber, candidates);
-    stateCallback(std::move(newState));
-    return true;
-  } else if (!state->candidates.empty()) {
-    // If the candidate panel is visible, let it handle the key.
-    return false;
-  } else if (std::isprint(key.ascii)) {
-    // Reject all other printable, non-numeric keys.
-    errorCallback();
-    return true;
-  }
-
-  // If the buffer is empty, all other keys (e.g. cursor keys) exit the state.
-  stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-  return true;
+  return PressInInputMode(kMcbNumberInput, lm_->dictionary(), state->number,
+                          state->candidates.size(), key, stateCallback,
+                          errorCallback);
 }
 
 bool KeyHandler::handleBig5(Key key, McBopomofo::InputStates::Big5* state,
                             StateCallback stateCallback,
                             KeyHandler::ErrorCallback errorCallback) {
-  if (key.ascii == Key::ESC) {
-    stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-    return true;
-  }
-  if (key.isDeleteKeys()) {
-    std::string hexCode = state->hexCode;
-    if (!hexCode.empty()) {
-      hexCode = hexCode.substr(0, hexCode.length() - 1);
-    } else {
-      errorCallback();
-      return true;
-    }
-    auto newState = std::make_unique<InputStates::Big5>(hexCode);
-    stateCallback(std::move(newState));
-    return true;
-  }
-
-  if ((key.ascii >= '0' && key.ascii <= '9') ||
-      (std::tolower(key.ascii) >= 'a' && std::tolower(key.ascii) <= 'f')) {
-    std::string newHexCode =
-        state->hexCode + static_cast<char>(std::tolower(key.ascii));
-
-    if (newHexCode.length() == 4)  // Big5 code is 4 hex digits.
-    {
-      std::string result = Big5Utils::ConvertBig5fromHexString(newHexCode);
-      if (result.empty()) {
-        errorCallback();
-        stateCallback(std::make_unique<InputStates::Empty>());
-      } else {
-        stateCallback(std::make_unique<InputStates::Committing>(result));
-      }
-      return true;
-    }
-
-    auto newState = std::make_unique<InputStates::Big5>(newHexCode);
-    stateCallback(std::move(newState));
-  } else {
-    errorCallback();
-  }
-  return true;
+  return PressInInputMode(kMcbBig5Input, lm_->dictionary(), state->hexCode, 0,
+                          key, stateCallback, errorCallback);
 }
 
 bool KeyHandler::handleIcuTransformInput(
     Key key, McBopomofo::InputStates::IcuTransformInput* state,
     StateCallback stateCallback, KeyHandler::ErrorCallback errorCallback) {
-  if (key.ascii == Key::ESC) {
-    stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-    return true;
-  }
-  if (key.isDeleteKeys()) {
-    std::string string = state->string;
-    if (!string.empty()) {
-      string = string.substr(0, string.length() - 1);
-      auto candidates =
-          IcuTransformInputHelper::FillCandidatesWithString(string);
-      auto newState =
-          std::make_unique<InputStates::IcuTransformInput>(string, candidates);
-      stateCallback(std::move(newState));
-      return true;
-    } else {
-      errorCallback();
-      return true;
-    }
-  }
-
-  char selectionKeys[10] = {'!', '@', '#', '$', '%', '^', '&', '*', '(', ')'};
-  for (size_t i = 0; i < state->candidates.size() && i < 10; ++i) {
-    if (key.ascii == selectionKeys[i]) {
-      return false;
-    }
-  }
-
-  if (std::isprint(static_cast<unsigned char>(key.ascii))) {
-    if (state->string.length() > 100) {
-      errorCallback();
-      return true;
-    }
-    std::string newString = state->string + key.ascii;
-    auto candidates =
-        IcuTransformInputHelper::FillCandidatesWithString(newString);
-    auto newState =
-        std::make_unique<InputStates::IcuTransformInput>(newString, candidates);
-    stateCallback(std::move(newState));
-    return true;
-  } else if (!state->candidates.empty()) {
-    // If the candidate panel is visible, let it handle the key.
-    return false;
-  }
-
-  // If the buffer is empty, all other keys (e.g. cursor keys) exit the state.
-  stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-  return true;
+  return PressInInputMode(kMcbIcuTransformInput, lm_->dictionary(),
+                          state->string, state->candidates.size(), key,
+                          stateCallback, errorCallback);
 }
 
 #pragma endregion Key_Handling

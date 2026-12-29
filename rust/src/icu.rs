@@ -1,5 +1,6 @@
-//! Safe wrappers for ICU date functions. The library that ships with Windows is
-//! used so that localized names and formats match the rest of Windows.
+//! Safe wrappers for ICU date and transliteration functions. The library that
+//! ships with Windows is used so that localized names and formats match the rest
+//! of Windows.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{self, NonNull};
@@ -51,6 +52,25 @@ mod sys {
             position: *mut c_void,
             status: *mut i32,
         ) -> i32;
+        pub fn utrans_openU(
+            id: *const u16,
+            id_length: i32,
+            direction: i32,
+            rules: *const u16,
+            rules_length: i32,
+            parse_error: *mut c_void,
+            status: *mut i32,
+        ) -> *mut c_void;
+        pub fn utrans_close(transliterator: *mut c_void);
+        pub fn utrans_transUChars(
+            transliterator: *const c_void,
+            text: *mut u16,
+            text_length: *mut i32,
+            text_capacity: i32,
+            start: i32,
+            limit: *mut i32,
+            status: *mut i32,
+        );
     }
 }
 
@@ -114,6 +134,12 @@ pub enum DateTimeStyle {
 
 /// `UDAT_PATTERN`
 const PATTERN_STYLE: i32 = -2;
+
+/// `UTRANS_FORWARD`
+const FORWARD: i32 = 0;
+
+/// The longest transliteration in UTF-16 units, input included.
+const TRANSLITERATION_CAPACITY: usize = 256;
 
 /// ICU reports errors as positive status values and warnings as negative ones.
 fn checked_call<T>(icu_call: impl FnOnce(&mut i32) -> T) -> Option<T> {
@@ -249,5 +275,66 @@ impl Drop for DateFormat {
     fn drop(&mut self) {
         // SAFETY: The handle is open and not used afterwards.
         unsafe { sys::udat_close(self.0.as_ptr()) };
+    }
+}
+
+#[derive(Debug)]
+pub struct Transliterator(NonNull<c_void>);
+
+impl Transliterator {
+    pub fn open(id: &str) -> Option<Self> {
+        let id: Vec<u16> = id.encode_utf16().collect();
+        let id_length = i32::try_from(id.len()).ok()?;
+        checked_call(|status| {
+            // SAFETY: The id is only read for the given length. A system
+            // transform takes no rules, and the parse error is optional.
+            let handle = unsafe {
+                sys::utrans_openU(
+                    id.as_ptr(),
+                    id_length,
+                    FORWARD,
+                    ptr::null(),
+                    0,
+                    ptr::null_mut(),
+                    status,
+                )
+            };
+            NonNull::new(handle).map(Self)
+        })?
+    }
+
+    /// Returns nothing when the text or its transliteration is too long.
+    pub fn transliterate(&self, text: &str) -> Option<String> {
+        let mut buffer: Vec<u16> = text.encode_utf16().collect();
+        if buffer.len() > TRANSLITERATION_CAPACITY {
+            return None;
+        }
+        let mut length = i32::try_from(buffer.len()).ok()?;
+        let capacity = i32::try_from(TRANSLITERATION_CAPACITY).ok()?;
+        buffer.resize(TRANSLITERATION_CAPACITY, 0);
+        let mut limit = length;
+        checked_call(|status| {
+            // SAFETY: The handle is open, the buffer has the given capacity,
+            // and the text and the range to change lie within it.
+            unsafe {
+                sys::utrans_transUChars(
+                    self.0.as_ptr(),
+                    buffer.as_mut_ptr(),
+                    &raw mut length,
+                    capacity,
+                    0,
+                    &raw mut limit,
+                    status,
+                );
+            }
+        })?;
+        String::from_utf16(buffer.get(..usize::try_from(length).ok()?)?).ok()
+    }
+}
+
+impl Drop for Transliterator {
+    fn drop(&mut self) {
+        // SAFETY: The handle is open and not used afterwards.
+        unsafe { sys::utrans_close(self.0.as_ptr()) };
     }
 }

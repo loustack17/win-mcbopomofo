@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-alpha.8
+
+Test build from the `rust` branch.
+
+- Move the Big5 code, number, and text transliteration input modes to Rust.
+- A Big5 code that does not stand for exactly one character is now refused. Some invalid codes used to enter `?`, an empty character, or two characters.
+- A long transliteration is no longer left out of the candidates.
+
 ## 2.0.0-alpha.7
 
 Test build from the `rust` branch.

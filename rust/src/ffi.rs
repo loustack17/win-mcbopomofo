@@ -13,9 +13,9 @@ use crate::braille::{self, Notation};
 use crate::candidate_usage::CandidateUsage;
 use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
 use crate::icu::Timestamp;
+use crate::input_modes::{InputMode, Outcome};
 use crate::keyboard_layout::KeyboardLayout;
 use crate::macros::Macro;
-use crate::numbers;
 use crate::phrase_table::TextSource;
 use crate::pinyin;
 use crate::reading::Reading;
@@ -173,6 +173,17 @@ pub struct ReadingState {
     has_tone_only: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub enum FfiModeOutcome {
+    NotHandled,
+    Refused,
+    Changed,
+    Committed,
+    Failed,
+    Left,
+}
+
 /// C++ keys are `char`, whose signedness depends on the target.
 fn key_byte(key: c_char) -> u8 {
     u8::from_ne_bytes(key.to_ne_bytes())
@@ -221,17 +232,6 @@ pub unsafe extern "C" fn mcb_candidate_usage_weight(
     reading
         .zip(value)
         .map_or(0, |(reading, value)| usage.weight(reading, value))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_number_candidates(number: Utf8Slice, receiver: TextReceiver) {
-    // SAFETY: The caller upholds the module contract.
-    let Some(number) = (unsafe { number.as_str() }) else {
-        return;
-    };
-    for candidate in numbers::candidates(number) {
-        receiver.send(&candidate);
-    }
 }
 
 #[unsafe(no_mangle)]
@@ -786,5 +786,39 @@ pub unsafe extern "C" fn mcb_user_override_suggest(
     match suggestion.kind {
         OverrideKind::WithHighScore => FfiSuggestion::WithHighScore,
         OverrideKind::WithTopScore => FfiSuggestion::WithTopScore,
+    }
+}
+
+/// `text` receives the new typed text or the committed text, and `candidates`
+/// one call for each candidate of the new text.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_input_mode_press(
+    mode: InputMode,
+    dictionary: *const Dictionary,
+    typed: Utf8Slice,
+    shown_candidates: usize,
+    key: c_char,
+    text: TextReceiver,
+    candidates: TextReceiver,
+) -> FfiModeOutcome {
+    // SAFETY: The caller upholds the module contract.
+    let (dictionary, typed) = unsafe { (&*dictionary, typed.as_str()) };
+    let typed = typed.unwrap_or_default();
+    match mode.press(typed, shown_candidates, key_byte(key)) {
+        Outcome::NotHandled => FfiModeOutcome::NotHandled,
+        Outcome::Refused => FfiModeOutcome::Refused,
+        Outcome::Changed(changed) => {
+            text.send(&changed);
+            for candidate in mode.candidates(dictionary, &changed) {
+                candidates.send(&candidate);
+            }
+            FfiModeOutcome::Changed
+        }
+        Outcome::Committed(committed) => {
+            text.send(&committed);
+            FfiModeOutcome::Committed
+        }
+        Outcome::Failed => FfiModeOutcome::Failed,
+        Outcome::Left => FfiModeOutcome::Left,
     }
 }
