@@ -32,60 +32,44 @@
 
 namespace McBopomofo {
 
-// The lookups are done in Rust (rust/src/annotation.rs).
 class VariantAnnotator {
  public:
   VariantAnnotator();
 
-  // Loads the compiled bpmfvs PUA code point db.
   [[nodiscard]] bool loadPUAFile(const std::filesystem::path& bpmfvsPUAPath);
 
-  // Loads the compiled bpmfvs Unicode Variant Selector db.
   [[nodiscard]] bool loadVariantsFile(
       const std::filesystem::path& bpmfvsVariantsPath);
 
-  // Utility functions to allow loading in-memory data for testing purposes.
   // The data is copied.
   void loadPUAMap(const char* data, size_t length);
   void loadVariantsMap(const char* data, size_t length);
 
-  // Whether both databases are loaded and the instance is ready to use.
   [[nodiscard]] bool loaded() const;
 
   struct Result {
-    // The string with maybe a variant selector and/or a code point in the PUA.
     std::string annotatedString;
 
-    // Whether the string contains an invisible Unicode variant selector.
     bool hasVariantSelectors = false;
 
-    // Whether the string contains a combined Bopomofo block from the PUA.
     bool hasPUACodePoints = false;
   };
 
   [[nodiscard]] Result annotateSingleCharacter(
       const std::string& value, const std::string& reading) const;
 
-  // Convenient struct for annotating a series of characters and readings.
   struct CombinedResult {
     std::string annotatedString;
 
-    // A quick look-up table for accumulated string length, for the ease of
-    // calculating composed string UTF-8 lengths. If a string represents two
-    // code points with UTF-8 lengths of 3 bytes and 4 bytes each, then the
-    // index 0 of the vector has value 0, index 1 has value 3, and index 2
-    // has value 7. This is for the ease of computing the lengths.
+    // Where each annotation starts in annotatedString, in bytes, then its end.
     std::vector<size_t> accumulatedStringLength;
 
-    // Whether the string contains any invisible Unicode variant selectors.
     bool hasVariantSelectors = false;
 
-    // Whether the string contains any Bopomofo reading blocks from the PUA.
     bool hasPUACodePoints = false;
   };
 
-  // Convenient method for annotating a sequence of characters and readings.
-  // Mismatched character and reading counts result in an assertion failure.
+  // The character and reading counts must match.
   [[nodiscard]] CombinedResult annotate(
       const std::vector<std::string>& values,
       const std::vector<std::string>& readings) const;

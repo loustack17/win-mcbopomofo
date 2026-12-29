@@ -6,26 +6,31 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-/// Fewer selections than this do not affect the order, so that an occasional
-/// choice does not move candidates around.
-const MINIMUM_COUNT: usize = 2;
+/// Below this, an occasional choice would already move candidates around.
+const MINIMUM_SELECTIONS: usize = 2;
 
-/// Selection counts by reading and value. The text form is one
+/// Counts by reading and value. The file holds one
 /// `count<TAB>reading<TAB>value` record per line.
 #[derive(Debug, Default)]
-struct Counts(BTreeMap<String, BTreeMap<String, usize>>);
+struct SelectionCounts(BTreeMap<String, BTreeMap<String, usize>>);
 
-impl Counts {
-    /// Skips lines that are not valid records.
-    fn parse(data: &[u8]) -> Self {
+struct Record<'a> {
+    reading: &'a str,
+    value: &'a str,
+    count: usize,
+}
+
+impl SelectionCounts {
+    fn parse(file_content: &[u8]) -> Self {
         let mut counts = Self::default();
-        for (reading, value, count) in data.split(|&b| b == b'\n').filter_map(parse_line) {
-            counts.set(reading, value, count);
+        let lines = file_content.split(|&b| b == b'\n');
+        for record in lines.filter_map(parse_record) {
+            counts.set_count(record.reading, record.value, record.count);
         }
         counts
     }
 
-    fn get(&self, reading: &str, value: &str) -> usize {
+    fn count_of(&self, reading: &str, value: &str) -> usize {
         self.0
             .get(reading)
             .and_then(|values| values.get(value))
@@ -33,19 +38,15 @@ impl Counts {
             .unwrap_or(0)
     }
 
-    fn set(&mut self, reading: &str, value: &str, count: usize) {
+    fn set_count(&mut self, reading: &str, value: &str, count: usize) {
         self.0
             .entry(reading.to_owned())
             .or_default()
             .insert(value.to_owned(), count);
     }
-
-    fn clear(&mut self) {
-        self.0.clear();
-    }
 }
 
-impl fmt::Display for Counts {
+impl fmt::Display for SelectionCounts {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (reading, values) in &self.0 {
             for (value, count) in values {
@@ -56,52 +57,54 @@ impl fmt::Display for Counts {
     }
 }
 
-/// Selection counts, kept in memory and saved to a UTF-8 file when a path is
-/// given.
+/// Without a path the counts are only kept in memory.
 #[derive(Debug, Default)]
 pub struct CandidateUsage {
     path: Option<PathBuf>,
-    file_expected: bool,
-    counts: Counts,
+    file_was_present: bool,
+    counts: SelectionCounts,
 }
 
 impl CandidateUsage {
-    /// Loads the existing counts. A missing or unreadable file counts as empty.
     pub fn open(path: PathBuf) -> Self {
-        let data = fs::read(&path).ok();
+        let file_content = fs::read(&path).ok();
+        let counts = file_content.as_deref().map(SelectionCounts::parse);
         Self {
-            file_expected: data.is_some(),
-            counts: data.as_deref().map(Counts::parse).unwrap_or_default(),
+            file_was_present: file_content.is_some(),
+            counts: counts.unwrap_or_default(),
             path: Some(path),
         }
     }
 
-    /// Adds one selection and saves. Deleting the file while running clears the
-    /// counts at the next call. The count is kept in memory if saving fails.
+    /// The count is kept in memory even if saving fails.
     pub fn record(&mut self, reading: &str, value: &str) -> io::Result<()> {
-        if !is_storable(reading) || !is_storable(value) {
+        if !fits_in_record(reading) || !fits_in_record(value) {
             return Ok(());
         }
-        if self.file_expected
+        self.clear_if_file_was_deleted();
+
+        let count = self.counts.count_of(reading, value).saturating_add(1);
+        self.counts.set_count(reading, value, count);
+
+        let saved = self.save();
+        self.file_was_present = self.path.is_some() && saved.is_ok();
+        saved
+    }
+
+    pub fn weight(&self, reading: &str, value: &str) -> usize {
+        match self.counts.count_of(reading, value) {
+            count if count < MINIMUM_SELECTIONS => 0,
+            count => count,
+        }
+    }
+
+    /// Deleting the file is how the user resets the counts while running.
+    fn clear_if_file_was_deleted(&mut self) {
+        if self.file_was_present
             && let Some(path) = &self.path
             && matches!(path.try_exists(), Ok(false))
         {
-            self.counts.clear();
-        }
-
-        let count = self.counts.get(reading, value).saturating_add(1);
-        self.counts.set(reading, value, count);
-
-        let result = self.save();
-        self.file_expected = self.path.is_some() && result.is_ok();
-        result
-    }
-
-    /// Returns 0 below `MINIMUM_COUNT` selections.
-    pub fn weight(&self, reading: &str, value: &str) -> usize {
-        match self.counts.get(reading, value) {
-            count if count < MINIMUM_COUNT => 0,
-            count => count,
+            self.counts.0.clear();
         }
     }
 
@@ -111,24 +114,28 @@ impl CandidateUsage {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let mut temporary = path.clone().into_os_string();
-        temporary.push(".tmp");
-        fs::write(&temporary, self.counts.to_string())?;
-        fs::rename(&temporary, path)
+        let mut temporary_path = path.clone().into_os_string();
+        temporary_path.push(".tmp");
+        fs::write(&temporary_path, self.counts.to_string())?;
+        fs::rename(&temporary_path, path)
     }
 }
 
-fn is_storable(field: &str) -> bool {
+fn fits_in_record(field: &str) -> bool {
     !field.is_empty() && !field.contains(['\t', '\r', '\n'])
 }
 
-fn parse_line(line: &[u8]) -> Option<(&str, &str, usize)> {
+fn parse_record(line: &[u8]) -> Option<Record<'_>> {
     let line = std::str::from_utf8(line).ok()?;
     let mut fields = line.strip_suffix('\r').unwrap_or(line).splitn(3, '\t');
     let count = fields.next()?.parse().ok().filter(|&count| count > 0)?;
-    let reading = fields.next().filter(|field| is_storable(field))?;
-    let value = fields.next().filter(|field| is_storable(field))?;
-    Some((reading, value, count))
+    let reading = fields.next().filter(|field| fits_in_record(field))?;
+    let value = fields.next().filter(|field| fits_in_record(field))?;
+    Some(Record {
+        reading,
+        value,
+        count,
+    })
 }
 
 #[cfg(test)]

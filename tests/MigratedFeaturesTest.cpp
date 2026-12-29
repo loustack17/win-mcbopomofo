@@ -21,8 +21,6 @@
 // FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 // OTHER DEALINGS IN THE SOFTWARE.
 
-// Typed keys reaching the features implemented in Rust, through KeyHandler.
-
 #include <gtest/gtest.h>
 
 #include <ctime>
@@ -57,8 +55,6 @@ class MigratedFeaturesTest : public KeyHandlerTest {
  protected:
   void SetUp() override { keyHandler_ = makeKeyHandler(kModel); }
 
-  // Types "，你好", with the punctuation as a node of its own, and returns what
-  // Ctrl+Enter commits.
   std::string brailleOutput(KeyHandlerCtrlEnter behavior) {
     keyHandler_->setCtrlEnterKeyBehavior(behavior);
     enter(kNiHao);
@@ -105,7 +101,6 @@ TEST_F(MigratedFeaturesTest, CtrlEnterCommitsBraille) {
 }
 
 TEST_F(MigratedFeaturesTest, NumberCandidatesFollowTypingAndBackspace) {
-  // Dictionary entries come before the Suzhou numeral, without duplicates.
   const Values twelve = {"一十二", "壹拾貳", "XII",         "Ⅻ",
                          "ⅻ",      "⑫",      "〡二\n十單位"};
   startNumberInput();

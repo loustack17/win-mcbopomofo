@@ -1,23 +1,26 @@
 //! Converts typed Arabic numbers to Chinese, Roman and Suzhou numerals.
 
-const LOWER_DIGITS: [&str; 10] = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
-const UPPER_DIGITS: [&str; 10] = ["零", "壹", "貳", "參", "肆", "伍", "陸", "柒", "捌", "玖"];
-const LOWER_PLACES: [&str; 4] = ["", "十", "百", "千"];
-const UPPER_PLACES: [&str; 4] = ["", "拾", "佰", "仟"];
-/// Names for each group of four digits.
-const GROUPS: [&str; 12] = [
+struct ChineseNames {
+    digits: [&'static str; 10],
+    places: [&'static str; 4],
+}
+
+const LOWER_CASE: ChineseNames = ChineseNames {
+    digits: ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
+    places: ["", "十", "百", "千"],
+};
+const UPPER_CASE: ChineseNames = ChineseNames {
+    digits: ["零", "壹", "貳", "參", "肆", "伍", "陸", "柒", "捌", "玖"],
+    places: ["", "拾", "佰", "仟"],
+};
+const MYRIAD_UNITS: [&str; 12] = [
     "", "萬", "億", "兆", "京", "垓", "秭", "穰", "溝", "澗", "正", "載",
 ];
 
 const SUZHOU_VERTICAL: [&str; 10] = ["〇", "〡", "〢", "〣", "〤", "〥", "〦", "〧", "〨", "〩"];
 const SUZHOU_HORIZONTAL: [&str; 4] = ["〇", "一", "二", "三"];
+const SUZHOU_TENS: [&str; 3] = ["〸", "〹", "〺"];
 const SUZHOU_UNIT: &str = "單位";
-
-#[derive(Clone, Copy)]
-enum ChineseCase {
-    Lower,
-    Upper,
-}
 
 #[derive(Clone, Copy)]
 enum RomanStyle {
@@ -26,17 +29,17 @@ enum RomanStyle {
     FullWidthLower,
 }
 
-/// The ASCII digits around the decimal point, without insignificant zeros.
 #[derive(Clone, Copy)]
-struct Number<'a> {
+struct TypedNumber<'a> {
     integer: &'a [u8],
     fraction: &'a [u8],
 }
 
-impl<'a> Number<'a> {
-    fn new(integer: &'a str, fraction: &'a str) -> Option<Self> {
+impl<'a> TypedNumber<'a> {
+    fn parse(typed: &'a str) -> Option<Self> {
+        let (integer, fraction) = typed.split_once('.').unwrap_or((typed, ""));
         let is_digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
-        if !is_digits(integer) || !is_digits(fraction) {
+        if typed.is_empty() || !is_digits(integer) || !is_digits(fraction) {
             return None;
         }
         Some(Self {
@@ -46,94 +49,117 @@ impl<'a> Number<'a> {
     }
 }
 
-/// Returns the candidates for a number made of ASCII digits and at most one
-/// decimal point. Returns nothing for any other input.
+/// Returns nothing unless the text is ASCII digits with at most one point.
 ///
-/// The last candidate is always the Suzhou numeral. The caller inserts
+/// The last candidate is always the Suzhou numeral; the caller inserts
 /// dictionary entries before it.
-pub fn candidates(text: &str) -> Vec<String> {
-    let (integer, fraction) = text.split_once('.').unwrap_or((text, ""));
-    let Some(number) = Number::new(integer, fraction).filter(|_| !text.is_empty()) else {
+pub fn candidates(typed: &str) -> Vec<String> {
+    let Some(number) = TypedNumber::parse(typed) else {
         return Vec::new();
     };
-
-    let mut result = vec![
-        chinese(number, ChineseCase::Lower),
-        chinese(number, ChineseCase::Upper),
-    ];
-    if fraction.is_empty()
-        && let Ok(value @ 1..=3999) = integer.parse::<u32>()
-    {
-        result.extend(
-            [
-                RomanStyle::Ascii,
-                RomanStyle::FullWidthUpper,
-                RomanStyle::FullWidthLower,
-            ]
-            .map(|style| roman(value, style)),
-        );
-    }
-    result.push(suzhou(number));
-    result
+    let mut candidates = vec![chinese(number, &LOWER_CASE), chinese(number, &UPPER_CASE)];
+    candidates.extend(roman_candidates(typed));
+    candidates.push(suzhou(number));
+    candidates
 }
 
-fn value(digit: u8) -> usize {
-    usize::from(digit - b'0')
+fn roman_candidates(typed: &str) -> Vec<String> {
+    // Any digit after the point, even a zero, rules out Roman numerals.
+    let integer = typed.strip_suffix('.').unwrap_or(typed);
+    let Ok(number @ 1..=3999) = integer.parse::<u32>() else {
+        return Vec::new();
+    };
+    let styles = [
+        RomanStyle::Ascii,
+        RomanStyle::FullWidthUpper,
+        RomanStyle::FullWidthLower,
+    ];
+    styles.map(|style| roman(number, style)).to_vec()
+}
+
+fn digit_value(ascii_digit: u8) -> usize {
+    usize::from(ascii_digit - b'0')
 }
 
 fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
     let start = digits
         .iter()
-        .position(|&d| d != b'0')
+        .position(|&digit| digit != b'0')
         .unwrap_or(digits.len());
     &digits[start..]
 }
 
 fn trim_trailing_zeros(digits: &[u8]) -> &[u8] {
-    let end = digits.iter().rposition(|&d| d != b'0').map_or(0, |i| i + 1);
+    let end = digits
+        .iter()
+        .rposition(|&digit| digit != b'0')
+        .map_or(0, |last| last + 1);
     &digits[..end]
 }
 
-fn chinese(number: Number, case: ChineseCase) -> String {
-    let (names, places) = match case {
-        ChineseCase::Lower => (&LOWER_DIGITS, &LOWER_PLACES),
-        ChineseCase::Upper => (&UPPER_DIGITS, &UPPER_PLACES),
-    };
-    let Number { integer, fraction } = number;
+struct ChineseWriter {
+    names: &'static ChineseNames,
+    numeral: String,
+    zero_pending: bool,
+}
 
-    let mut output = String::new();
-    if integer.is_empty() {
-        output.push_str(names[0]);
-    }
-    // `rchunks` splits from the right; reversing visits the highest group first.
-    let mut pending_zero = false;
-    for (group, digits) in integer.rchunks(4).enumerate().rev() {
-        if digits.iter().all(|&d| d == b'0') {
-            pending_zero = true;
-            continue;
+impl ChineseWriter {
+    fn push_integer(&mut self, digits: &[u8]) {
+        if digits.is_empty() {
+            self.numeral.push_str(self.names.digits[0]);
         }
-        for (place, &digit) in (0..digits.len()).rev().zip(digits) {
-            if digit == b'0' {
-                pending_zero = true;
-                continue;
-            }
-            if pending_zero {
-                output.push_str(names[0]);
-                pending_zero = false;
-            }
-            output.push_str(names[value(digit)]);
-            output.push_str(places[place]);
+        for (myriad, group) in digits.rchunks(4).enumerate().rev() {
+            self.push_group(group, myriad);
+        }
+    }
+
+    fn push_group(&mut self, group: &[u8], myriad: usize) {
+        if group.iter().all(|&digit| digit == b'0') {
+            self.zero_pending = true;
+            return;
+        }
+        for (place, &digit) in (0..group.len()).rev().zip(group) {
+            self.push_digit(digit, place);
         }
         // Trailing zeros inside a group are not carried into the next one.
-        pending_zero = false;
-        output.push_str(GROUPS.get(group).copied().unwrap_or_default());
+        self.zero_pending = false;
+        let unit = MYRIAD_UNITS.get(myriad).copied().unwrap_or_default();
+        self.numeral.push_str(unit);
     }
 
-    if !fraction.is_empty() {
-        output.push('點');
-        output.extend(fraction.iter().map(|&digit| names[value(digit)]));
+    fn push_digit(&mut self, digit: u8, place: usize) {
+        if digit == b'0' {
+            self.zero_pending = true;
+            return;
+        }
+        if std::mem::take(&mut self.zero_pending) {
+            self.numeral.push_str(self.names.digits[0]);
+        }
+        self.numeral.push_str(self.names.digits[digit_value(digit)]);
+        self.numeral.push_str(self.names.places[place]);
     }
-    output
+
+    fn push_fraction(&mut self, digits: &[u8]) {
+        if digits.is_empty() {
+            return;
+        }
+        self.numeral.push('點');
+        let names = digits
+            .iter()
+            .map(|&digit| self.names.digits[digit_value(digit)]);
+        self.numeral.extend(names);
+    }
+}
+
+fn chinese(number: TypedNumber, names: &'static ChineseNames) -> String {
+    let mut writer = ChineseWriter {
+        names,
+        numeral: String::new(),
+        zero_pending: false,
+    };
+    writer.push_integer(number.integer);
+    writer.push_fraction(number.fraction);
+    writer.numeral
 }
 
 fn roman(number: u32, style: RomanStyle) -> String {
@@ -147,68 +173,86 @@ fn roman(number: u32, style: RomanStyle) -> String {
         (RomanStyle::FullWidthLower, _) => ['ⅰ', 'ⅴ', 'ⅹ', 'ⅼ', 'ⅽ', 'ⅾ', 'ⅿ'],
     };
 
-    let mut output = String::new();
-    output.extend((0..number / 1000).map(|_| symbols[6]));
-    push_roman_digit(&mut output, number / 100 % 10, &symbols[4..]);
-    push_roman_digit(&mut output, number / 10 % 10, &symbols[2..]);
+    let mut numeral = String::new();
+    numeral.extend((0..number / 1000).map(|_| symbols[6]));
+    push_roman_digit(&mut numeral, number / 100 % 10, &symbols[4..]);
+    push_roman_digit(&mut numeral, number / 10 % 10, &symbols[2..]);
     let ones = number % 10;
     match style {
-        RomanStyle::Ascii => push_roman_digit(&mut output, ones, &symbols),
+        RomanStyle::Ascii => push_roman_digit(&mut numeral, ones, &symbols),
         // Unicode has single characters for the full-width forms of 1 to 9.
-        RomanStyle::FullWidthUpper => push_from(&mut output, 'Ⅰ', ones),
-        RomanStyle::FullWidthLower => push_from(&mut output, 'ⅰ', ones),
+        RomanStyle::FullWidthUpper => push_numeral_character(&mut numeral, 'Ⅰ', ones),
+        RomanStyle::FullWidthLower => push_numeral_character(&mut numeral, 'ⅰ', ones),
     }
-    output
+    numeral
 }
 
-/// `symbols` starts with the characters for one, five and ten of this place.
-fn push_roman_digit(output: &mut String, digit: u32, symbols: &[char]) {
-    let (one, five) = (symbols[0], symbols[1]);
+/// `place_symbols` starts with the characters for one, five and ten.
+fn push_roman_digit(numeral: &mut String, digit: u32, place_symbols: &[char]) {
+    let (one, five) = (place_symbols[0], place_symbols[1]);
     match digit {
-        9 => output.extend([one, symbols[2]]),
-        4 => output.extend([one, five]),
+        9 => numeral.extend([one, place_symbols[2]]),
+        4 => numeral.extend([one, five]),
         _ => {
             if digit >= 5 {
-                output.push(five);
+                numeral.push(five);
             }
-            output.extend((0..digit % 5).map(|_| one));
+            numeral.extend((0..digit % 5).map(|_| one));
         }
     }
 }
 
-fn push_from(output: &mut String, first: char, digit: u32) {
+fn push_numeral_character(numeral: &mut String, numeral_for_one: char, digit: u32) {
     if digit > 0 {
-        output.extend(char::from_u32(u32::from(first) + digit - 1));
+        numeral.extend(char::from_u32(u32::from(numeral_for_one) + digit - 1));
     }
 }
 
-fn suzhou(number: Number) -> String {
-    let Number {
-        mut integer,
-        fraction,
-    } = number;
-    let mut trailing_zeros = 0;
-    if fraction.is_empty() {
-        let trimmed = trim_trailing_zeros(integer);
-        trailing_zeros = integer.len() - trimmed.len();
-        integer = trimmed;
-    }
-    if integer.is_empty() {
-        integer = b"0";
-    }
+/// Zeros that end an integer are expressed by the place name alone.
+struct SignificantDigits {
+    values: Vec<usize>,
+    integer_length: usize,
+    trailing_zeros: usize,
+}
 
-    let count = integer.len() + fraction.len();
-    let digits = integer.iter().chain(fraction).map(|&digit| value(digit));
-    if count == 1
-        && trailing_zeros == 1
-        && let Some(digit @ 1..=3) = digits.clone().next()
-    {
-        return format!("{}{SUZHOU_UNIT}", ["〸", "〹", "〺"][digit - 1]);
+impl SignificantDigits {
+    fn of(number: TypedNumber) -> Self {
+        let mut integer = number.integer;
+        let mut trailing_zeros = 0;
+        if number.fraction.is_empty() {
+            integer = trim_trailing_zeros(integer);
+            trailing_zeros = number.integer.len() - integer.len();
+        }
+        if integer.is_empty() {
+            integer = b"0";
+        }
+        let digits = integer.iter().chain(number.fraction);
+        Self {
+            values: digits.map(|&digit| digit_value(digit)).collect(),
+            integer_length: integer.len(),
+            trailing_zeros,
+        }
     }
+}
 
-    let mut output = String::new();
+fn suzhou(number: TypedNumber) -> String {
+    let digits = SignificantDigits::of(number);
+    match (digits.values.as_slice(), digits.trailing_zeros) {
+        (&[tens @ 1..=3], 1) => format!("{}{SUZHOU_UNIT}", SUZHOU_TENS[tens - 1]),
+        (&[_], 0) => suzhou_strokes(&digits.values) + SUZHOU_UNIT,
+        (values, trailing_zeros) => {
+            let strokes = suzhou_strokes(values);
+            let line_break = if values.len() > 1 { "\n" } else { "" };
+            let place = suzhou_place_name(digits.integer_length + trailing_zeros - 1);
+            format!("{strokes}{line_break}{place}{SUZHOU_UNIT}")
+        }
+    }
+}
+
+fn suzhou_strokes(digits: &[usize]) -> String {
+    let mut strokes = String::new();
     let mut vertical = true;
-    for digit in digits {
+    for &digit in digits {
         // Adjacent strokes alternate direction to stay distinguishable.
         if (1..=3).contains(&digit) {
             let symbols: &[&str] = if vertical {
@@ -216,28 +260,23 @@ fn suzhou(number: Number) -> String {
             } else {
                 &SUZHOU_HORIZONTAL
             };
-            output.push_str(symbols[digit]);
+            strokes.push_str(symbols[digit]);
             vertical = !vertical;
         } else {
-            output.push_str(SUZHOU_VERTICAL[digit]);
+            strokes.push_str(SUZHOU_VERTICAL[digit]);
             vertical = true;
         }
     }
-    if count == 1 && trailing_zeros == 0 {
-        return output + SUZHOU_UNIT;
-    }
+    strokes
+}
 
-    if count > 1 {
-        output.push('\n');
-    }
-    let place = integer.len() + trailing_zeros - 1;
-    output.push_str(LOWER_PLACES[place % 4]);
-    // Suzhou numerals are written with the simple form of 萬.
-    output.push_str(match place / 4 {
+fn suzhou_place_name(place: usize) -> String {
+    let unit = match place / 4 {
+        // Suzhou numerals are written with the simple form of 萬.
         1 => "万",
-        group => GROUPS.get(group).copied().unwrap_or_default(),
-    });
-    output + SUZHOU_UNIT
+        myriad => MYRIAD_UNITS.get(myriad).copied().unwrap_or_default(),
+    };
+    [LOWER_CASE.places[place % 4], unit].concat()
 }
 
 #[cfg(test)]
@@ -245,7 +284,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chinese_numbers() {
+    fn chinese_numerals_mark_skipped_places_with_one_zero() {
         for (number, lower, upper) in [
             ("0000", "〇", "零"),
             ("0000.0", "〇", "零"),
@@ -275,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn suzhou_numerals_come_last() {
+    fn the_suzhou_numeral_is_the_last_candidate() {
         for (number, expected) in [
             ("0001", "〡單位"),
             ("0010", "〸單位"),

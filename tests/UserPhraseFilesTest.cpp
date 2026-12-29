@@ -34,7 +34,6 @@ class UserPhraseFilesTest : public ::testing::Test {
     std::filesystem::remove_all(directory_, ignored);
   }
 
-  // Returns the UTF-8 path that the engine expects.
   std::string Write(const std::string& name, const std::string& content) {
     const auto path = directory_ / std::filesystem::u8path(name);
     std::ofstream(path, std::ios::binary) << content;

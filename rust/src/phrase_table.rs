@@ -1,5 +1,5 @@
-//! Read-only phrase files whose rows are sorted by their keys. A file is mapped
-//! and searched in place, so that it is only paged in where it is read.
+//! Phrase files sorted by key, mapped and searched in place so that only the
+//! parts that are read get paged in.
 
 use std::borrow::Cow;
 use std::fs::{self, File};
@@ -11,35 +11,43 @@ use memmap2::Mmap;
 
 const HEADER: &[u8] = b"# format org.openvanilla.mcbopomofo.sorted";
 
-/// Where the text of a dictionary comes from.
 #[derive(Clone, Copy, Debug)]
-pub enum Source<'a> {
+pub enum TextSource<'a> {
     File(&'a Path),
-    /// Text that is already in memory. One trailing NUL, as after a C string
-    /// literal, is allowed.
     Memory(&'a [u8]),
 }
 
-impl<'a> Source<'a> {
-    /// Reads a file that the user may change while its content is in use.
+impl<'a> TextSource<'a> {
+    /// Copies a file instead of mapping it, so that the user can still edit it.
     pub fn read(self) -> io::Result<Cow<'a, [u8]>> {
         match self {
             Self::File(path) => fs::read(path).map(Cow::Owned),
-            Self::Memory(data) => Ok(Cow::Borrowed(data)),
+            Self::Memory(text) => Ok(Cow::Borrowed(text)),
         }
     }
 }
 
 #[derive(Debug)]
-enum Content {
+enum TableBytes {
     Mapped(Mmap),
     Owned(Vec<u8>),
 }
 
-impl Content {
-    /// Fails if the file cannot be read or is empty.
+impl TableBytes {
+    fn load(source: TextSource) -> io::Result<Self> {
+        match source {
+            TextSource::File(path) => Self::map(path),
+            TextSource::Memory(text) => {
+                // A C string literal brings its NUL along.
+                let text = text.strip_suffix(b"\0").unwrap_or(text);
+                Ok(Self::Owned(text.to_vec()))
+            }
+        }
+    }
+
     fn map(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
+        // An empty file cannot be mapped on Windows.
         if file.metadata()?.len() == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -49,47 +57,37 @@ impl Content {
     }
 }
 
-impl Deref for Content {
+impl Deref for TableBytes {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
         match self {
             Self::Mapped(map) => map,
-            Self::Owned(data) => data,
+            Self::Owned(text) => text,
         }
     }
 }
 
 #[derive(Debug)]
-pub struct Table {
-    content: Content,
-    /// Where the rows begin.
-    start: usize,
+pub struct PhraseTable {
+    bytes: TableBytes,
+    rows_start: usize,
     has_header: bool,
 }
 
-impl Table {
+impl PhraseTable {
     /// A file without the header has no rows. Text in memory may omit it.
-    pub fn open(source: Source) -> io::Result<Self> {
-        let content = match source {
-            Source::File(path) => Content::map(path)?,
-            Source::Memory(data) => {
-                Content::Owned(data.strip_suffix(b"\0").unwrap_or(data).to_vec())
-            }
-        };
-        let has_header = content.starts_with(HEADER);
-        let start = if has_header {
-            let after = &content[HEADER.len()..];
-            let breaks = after.iter().take_while(|&&b| b == b'\r' || b == b'\n');
-            HEADER.len() + breaks.count()
-        } else if matches!(source, Source::File(_)) {
-            content.len()
-        } else {
-            0
+    pub fn open(source: TextSource) -> io::Result<Self> {
+        let bytes = TableBytes::load(source)?;
+        let has_header = bytes.starts_with(HEADER);
+        let rows_start = match source {
+            _ if has_header => end_of_header(&bytes),
+            TextSource::File(_) => bytes.len(),
+            TextSource::Memory(_) => 0,
         };
         Ok(Self {
-            content,
-            start,
+            bytes,
+            rows_start,
             has_header,
         })
     }
@@ -98,14 +96,20 @@ impl Table {
         self.has_header
     }
 
-    /// The rows starting with `prefix`, without their line breaks.
-    pub fn rows<P: AsRef<[u8]>>(&self, prefix: P) -> impl Iterator<Item = &[u8]> {
-        let rows = &self.content[self.start..];
-        rows[first_not_before(rows, prefix.as_ref())..]
+    pub fn rows_with_prefix<P: AsRef<[u8]>>(&self, prefix: P) -> impl Iterator<Item = &[u8]> {
+        let rows = &self.bytes[self.rows_start..];
+        rows[lower_bound(rows, prefix.as_ref())..]
             .split_inclusive(|&b| b == b'\n')
             .map(without_line_break)
             .take_while(move |row| row.starts_with(prefix.as_ref()))
     }
+}
+
+fn end_of_header(bytes: &[u8]) -> usize {
+    let line_breaks = bytes[HEADER.len()..]
+        .iter()
+        .take_while(|&&b| b == b'\r' || b == b'\n');
+    HEADER.len() + line_breaks.count()
 }
 
 fn without_line_break(line: &[u8]) -> &[u8] {
@@ -118,23 +122,26 @@ fn without_line_break(line: &[u8]) -> &[u8] {
 /// Every byte of `prefix` must sort after the line break bytes, as printable
 /// text does. A line shorter than the prefix then compares as smaller without
 /// having to find where it ends.
-fn first_not_before(rows: &[u8], prefix: &[u8]) -> usize {
+fn lower_bound(sorted_lines: &[u8], prefix: &[u8]) -> usize {
     debug_assert!(prefix.iter().all(|&b| b > b'\r'));
     let is_break = |&b: &u8| b == b'\n';
-    // Both are always the start of a line or the end.
-    let (mut low, mut high) = (0, rows.len());
+    // Both bounds are always the start of a line or the end.
+    let (mut low, mut high) = (0, sorted_lines.len());
     while low < high {
-        let middle = low + (high - low) / 2;
-        let start = rows[low..middle]
+        let probe = low + (high - low) / 2;
+        let line_start = sorted_lines[low..probe]
             .iter()
             .rposition(is_break)
             .map_or(low, |found| low + found + 1);
-        if &rows[start..rows.len().min(start + prefix.len())] < prefix {
-            // `skip_until` is the standard library's fast byte search.
-            let mut rest = &rows[middle..];
-            low = middle + rest.skip_until(b'\n').expect("reading a slice cannot fail");
+        if &sorted_lines[line_start..sorted_lines.len().min(line_start + prefix.len())] < prefix {
+            // `skip_until` uses the standard library's fast byte search.
+            let mut unread = &sorted_lines[probe..];
+            low = probe
+                + unread
+                    .skip_until(b'\n')
+                    .expect("reading a slice cannot fail");
         } else {
-            high = start;
+            high = line_start;
         }
     }
     low
@@ -144,13 +151,13 @@ fn first_not_before(rows: &[u8], prefix: &[u8]) -> usize {
 mod tests {
     use super::*;
 
-    fn table(text: &str) -> Table {
-        Table::open(Source::Memory(text.as_bytes())).unwrap()
+    fn table(text: &str) -> PhraseTable {
+        PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap()
     }
 
-    fn rows<'a>(table: &'a Table, prefix: &str) -> Vec<&'a str> {
+    fn rows<'a>(table: &'a PhraseTable, prefix: &str) -> Vec<&'a str> {
         table
-            .rows(prefix)
+            .rows_with_prefix(prefix)
             .map(|row| std::str::from_utf8(row).unwrap())
             .collect()
     }
@@ -219,13 +226,13 @@ mod tests {
     fn files_need_the_header_and_some_content() {
         let path = std::env::temp_dir().join(format!("mcbopomofo-table-{}", std::process::id()));
         fs::write(&path, "a 1\n").unwrap();
-        let without_header = Table::open(Source::File(&path)).unwrap();
-        assert_eq!(without_header.rows("a").count(), 0);
+        let without_header = PhraseTable::open(TextSource::File(&path)).unwrap();
+        assert_eq!(without_header.rows_with_prefix("a").count(), 0);
         // Windows does not let a mapped file be overwritten.
         drop(without_header);
         fs::write(&path, "").unwrap();
-        assert!(Table::open(Source::File(&path)).is_err());
+        assert!(PhraseTable::open(TextSource::File(&path)).is_err());
         fs::remove_file(&path).unwrap();
-        assert!(Table::open(Source::File(&path)).is_err());
+        assert!(PhraseTable::open(TextSource::File(&path)).is_err());
     }
 }

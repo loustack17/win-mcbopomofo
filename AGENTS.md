@@ -27,12 +27,29 @@
 - Migrate incrementally, preserve input behavior and installation compatibility, and verify each replacement before removing the old path.
 - Review upstream changes against existing fork behavior, reuse current implementations and test targets, and preserve merge ancestry to avoid reapplying the same changes.
 
+# Code style
+
+- Name things for their intent in the words of the domain: reading, syllable, phrase, candidate, tone.
+- Give each function one job at one level of abstraction.
+- Comment only reasons and constraints that the code cannot express; state a shared FFI contract once. Prefer renaming or extracting to commenting.
+
 # Release versioning
 
 - Use Conventional Commit subjects for new changes, with English subjects and bodies.
 
 - Use `master` as this fork's development and release trunk. Preserve `main` as the upstream reference.
 - Work on a new branch and merge into `rust` or `master` only through a pull request, after both automated reviewers have finished and their valid findings are resolved. Do not push to these branches directly.
+- This repository has fewer than 10 stars, so trigger CodeRabbit by hand with a pull request comment once the branch is ready, not after every push: one review per hour is included. List a path filter for each changed language that has review instructions in the CodeRabbit settings (`**/*.rs`, `**/*.go`, `**/*.py`, `**/*.tf`); `inheritance: true` keeps the Global instructions.
+
+  ````markdown
+  @coderabbitai full review --with-config
+  ```yaml
+  inheritance: true
+  reviews:
+    path_filters:
+      - "**/*.rs"
+  ```
+  ````
 - Use `rust` as the long-lived branch for the Rust migration. Merge `master` into it regularly, but never merge it into `master` or publish a GitHub release from it without the maintainer's explicit decision. Distribute its builds only as Actions artifacts versioned `2.0.0-alpha.N`.
 - Use `.github/workflows/fork-ci.yml` for fork CI and releases; keep the legacy `build.yml` workflow disabled in GitHub.
 - Use the full semantic version alone for release titles, without localized suffixes. Indicate testing stages with beta or rc. Publish GitHub releases as latest, non-prerelease entries so the repository sidebar displays the version.

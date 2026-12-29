@@ -49,7 +49,6 @@ struct McbTextReceiver {
 };
 
 void mcb_number_candidates(McbUtf8Slice number, McbTextReceiver receiver);
-// Returns true if `text` is a macro, after sending its expansion.
 bool mcb_expand_macro(McbUtf8Slice text, McbTextReceiver receiver);
 void mcb_bopomofo_to_braille(McbUtf8Slice text, bool ascii,
                              McbTextReceiver receiver);
@@ -129,7 +128,6 @@ inline McbUtf8Slice ToSlice(const std::string& text) {
   return {text.data(), text.size()};
 }
 
-// Appends the received text to `output`.
 inline McbTextReceiver AppendTo(std::string& output) {
   return {[](void* context, McbUtf8Slice text) {
             static_cast<std::string*>(context)->append(text.data, text.length);
@@ -137,7 +135,6 @@ inline McbTextReceiver AppendTo(std::string& output) {
           &output};
 }
 
-// Adds each received text to `output`.
 inline McbTextReceiver AppendTo(std::vector<std::string>& output) {
   return {[](void* context, McbUtf8Slice text) {
             static_cast<std::vector<std::string>*>(context)->emplace_back(
