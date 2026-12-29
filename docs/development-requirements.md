@@ -27,7 +27,7 @@ Currently existing tests include:
 - `tests/IpcTest.cpp` - Tests IPC serialization and deserialization payloads.
 - `tests/PipeTest.cpp` - Validates named pipe connection and robust transfer logic.
 - `tests/test_candidate_window.cpp` - Tests the UI candidate window logic.
-- `rust/src/braille.rs` - Braille syllable and converter tests, including whitespace and incomplete indicators.
+- `rust/src/braille.rs` - Braille syllable and encoding tests, including whitespace handling.
 
 Manual diagnostic probes (`RegisterCategories.cpp`, `test_cocreate.cpp`,
 `test_ipc_client.cpp`, `test_pipe.cpp`, and `test_server.cpp`) are retained for

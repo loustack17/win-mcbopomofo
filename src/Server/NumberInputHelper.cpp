@@ -33,16 +33,11 @@
 namespace McBopomofo {
 namespace NumberInputHelper {
 
-static void ReceiveCandidate(void* context, McbUtf8Slice candidate) {
-  static_cast<std::vector<std::string>*>(context)->emplace_back(
-      candidate.data, candidate.length);
-}
-
 std::vector<std::string> FillCandidatesWithNumber(
     std::string number,
     std::shared_ptr<Formosa::Gramambular2::LanguageModel> languageModel) {
   std::vector<std::string> candidates;
-  mcb_number_candidates(ToSlice(number), ReceiveCandidate, &candidates);
+  mcb_number_candidates(ToSlice(number), AppendTo(candidates));
   if (candidates.empty()) {
     return candidates;
   }

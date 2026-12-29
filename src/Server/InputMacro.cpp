@@ -30,14 +30,9 @@
 namespace McBopomofo {
 
 std::string InputMacroController::handle(const std::string& input) const {
-  std::string result = input;
-  mcb_expand_macro(
-      ToSlice(input),
-      [](void* context, McbUtf8Slice text) {
-        static_cast<std::string*>(context)->assign(text.data, text.length);
-      },
-      &result);
-  return result;
+  std::string expansion;
+  const bool isMacro = mcb_expand_macro(ToSlice(input), AppendTo(expansion));
+  return isMacro ? expansion : input;
 }
 
 }  // namespace McBopomofo

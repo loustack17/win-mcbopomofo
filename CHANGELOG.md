@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.0.0-alpha.3
+
+Test build from the `rust` branch.
+
+- Redesign the migrated Rust modules around Rust idioms instead of the C++ structure, with unchanged input behavior.
+- Remove the unused Braille-to-Bopomofo conversion.
+- Read the clock only when a dictionary entry is a date or time macro.
+- Skip hand-edited lines in `candidate-usage.txt` whose count is negative, too large, or preceded by spaces.
+
 ## 2.0.0-alpha.2
 
 Test build from the `rust` branch.

@@ -1502,13 +1502,8 @@ std::string KeyHandler::getTaiwanBraille(BrailleNotation notation) {
                  text.end());
     }
 
-    mcb_bopomofo_to_braille(
-        ToSlice(text), notation == BrailleNotation::Ascii,
-        [](void* context, McbUtf8Slice braille) {
-          static_cast<std::string*>(context)->append(braille.data,
-                                                     braille.length);
-        },
-        &composed);
+    mcb_bopomofo_to_braille(ToSlice(text), notation == BrailleNotation::Ascii,
+                            AppendTo(composed));
   }
   return composed;
 }

@@ -1,35 +1,79 @@
 //! Counts how often the user explicitly picks each candidate.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
 /// Fewer selections than this do not affect the order, so that an occasional
 /// choice does not move candidates around.
-pub const MINIMUM_COUNT: usize = 2;
+const MINIMUM_COUNT: usize = 2;
 
-/// Selection counts, kept in memory and saved to a UTF-8 file with one
-/// `count<TAB>reading<TAB>value` record per line when a path is given.
+/// Selection counts by reading and value. The text form is one
+/// `count<TAB>reading<TAB>value` record per line.
+#[derive(Debug, Default)]
+struct Counts(BTreeMap<String, BTreeMap<String, usize>>);
+
+impl Counts {
+    /// Skips lines that are not valid records.
+    fn parse(data: &[u8]) -> Self {
+        let mut counts = Self::default();
+        for (reading, value, count) in data.split(|&b| b == b'\n').filter_map(parse_line) {
+            counts.set(reading, value, count);
+        }
+        counts
+    }
+
+    fn get(&self, reading: &str, value: &str) -> usize {
+        self.0
+            .get(reading)
+            .and_then(|values| values.get(value))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn set(&mut self, reading: &str, value: &str, count: usize) {
+        self.0
+            .entry(reading.to_owned())
+            .or_default()
+            .insert(value.to_owned(), count);
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+impl fmt::Display for Counts {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (reading, values) in &self.0 {
+            for (value, count) in values {
+                writeln!(formatter, "{count}\t{reading}\t{value}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Selection counts, kept in memory and saved to a UTF-8 file when a path is
+/// given.
 #[derive(Debug, Default)]
 pub struct CandidateUsage {
     path: Option<PathBuf>,
     file_expected: bool,
-    counts: BTreeMap<String, BTreeMap<String, usize>>,
+    counts: Counts,
 }
 
 impl CandidateUsage {
     /// Loads the existing counts. A missing or unreadable file counts as empty.
     pub fn open(path: PathBuf) -> Self {
-        let mut usage = Self::default();
-        if let Ok(data) = fs::read(&path) {
-            usage.file_expected = true;
-            for (reading, value, count) in data.split(|&b| b == b'\n').filter_map(parse_line) {
-                usage.set(reading, value, count);
-            }
+        let data = fs::read(&path).ok();
+        Self {
+            file_expected: data.is_some(),
+            counts: data.as_deref().map(Counts::parse).unwrap_or_default(),
+            path: Some(path),
         }
-        usage.path = Some(path);
-        usage
     }
 
     /// Adds one selection and saves. Deleting the file while running clears the
@@ -45,8 +89,8 @@ impl CandidateUsage {
             self.counts.clear();
         }
 
-        let count = self.count(reading, value).saturating_add(1);
-        self.set(reading, value, count);
+        let count = self.counts.get(reading, value).saturating_add(1);
+        self.counts.set(reading, value, count);
 
         let result = self.save();
         self.file_expected = self.path.is_some() && result.is_ok();
@@ -55,25 +99,10 @@ impl CandidateUsage {
 
     /// Returns 0 below `MINIMUM_COUNT` selections.
     pub fn weight(&self, reading: &str, value: &str) -> usize {
-        match self.count(reading, value) {
+        match self.counts.get(reading, value) {
             count if count < MINIMUM_COUNT => 0,
             count => count,
         }
-    }
-
-    fn count(&self, reading: &str, value: &str) -> usize {
-        self.counts
-            .get(reading)
-            .and_then(|values| values.get(value))
-            .copied()
-            .unwrap_or(0)
-    }
-
-    fn set(&mut self, reading: &str, value: &str, count: usize) {
-        self.counts
-            .entry(reading.to_owned())
-            .or_default()
-            .insert(value.to_owned(), count);
     }
 
     /// Writes a temporary file first, so that an interrupted write does not
@@ -82,15 +111,9 @@ impl CandidateUsage {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        let mut data = String::new();
-        for (reading, values) in &self.counts {
-            for (value, count) in values {
-                data.push_str(&format!("{count}\t{reading}\t{value}\n"));
-            }
-        }
         let mut temporary = path.clone().into_os_string();
         temporary.push(".tmp");
-        fs::write(&temporary, data)?;
+        fs::write(&temporary, self.counts.to_string())?;
         fs::rename(&temporary, path)
     }
 }
@@ -172,8 +195,7 @@ mod tests {
         fs::write(directory.file(), data).unwrap();
         let usage = CandidateUsage::open(directory.file());
         assert_eq!(usage.weight("ㄕˋ", "市"), 2);
-        assert_eq!(usage.counts.len(), 1);
-        assert_eq!(usage.counts["ㄕˋ"].len(), 1);
+        assert_eq!(usage.counts.to_string(), "2\tㄕˋ\t市\n");
     }
 
     #[test]
@@ -203,6 +225,6 @@ mod tests {
         for value in ["", "a\tb", "a\nb"] {
             usage.record("ㄕˋ", value).unwrap();
         }
-        assert!(usage.counts.is_empty());
+        assert_eq!(usage.counts.to_string(), "");
     }
 }

@@ -6,11 +6,13 @@ use std::path::PathBuf;
 
 use crate::braille::{self, Notation};
 use crate::candidate_usage::CandidateUsage;
-use crate::{macros, numbers};
+use crate::icu::Timestamp;
+use crate::macros::Macro;
+use crate::numbers;
 
 /// Borrowed UTF-8 text.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Utf8Slice {
     data: *const u8,
     length: usize,
@@ -38,8 +40,24 @@ impl Utf8Slice {
     }
 }
 
-/// Receives text that is only valid during the call.
-type ReceiveText = unsafe extern "C" fn(context: *mut c_void, text: Utf8Slice);
+/// A C++ callback for results.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TextReceiver {
+    receive: unsafe extern "C" fn(context: *mut c_void, text: Utf8Slice),
+    context: *mut c_void,
+}
+
+impl TextReceiver {
+    /// The receiver gets text that is only valid during the call.
+    fn send(self, text: &str) {
+        // SAFETY: The fields are private and never set in Rust, so every
+        // receiver comes from a caller of an exported function, which requires
+        // that `receive` accepts `context` and does not unwind. `text` outlives
+        // the call.
+        unsafe { (self.receive)(self.context, Utf8Slice::new(text)) };
+    }
+}
 
 /// An empty path keeps the counts in memory only.
 ///
@@ -102,58 +120,46 @@ pub unsafe extern "C" fn mcb_candidate_usage_weight(
     }
 }
 
-/// Calls `receive` with each candidate in order.
+/// Sends each candidate in order.
 ///
 /// # Safety
-/// `number` must be a valid slice. `receive` must accept `context` and must not
-/// unwind.
+/// `number` must be a valid slice. `receiver.receive` must be safe to call with
+/// `receiver.context` and must not unwind.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_number_candidates(
-    number: Utf8Slice,
-    receive: ReceiveText,
-    context: *mut c_void,
-) {
+pub unsafe extern "C" fn mcb_number_candidates(number: Utf8Slice, receiver: TextReceiver) {
     // SAFETY: Guaranteed by the caller.
-    let Some(number) = (unsafe { number.as_str() }) else {
-        return;
+    if let Some(number) = unsafe { number.as_str() } {
+        for candidate in numbers::candidates(number) {
+            receiver.send(&candidate);
+        }
+    }
+}
+
+/// Sends the expansion and returns true if `text` is a macro.
+///
+/// # Safety
+/// `text` must be a valid slice. `receiver.receive` must be safe to call with
+/// `receiver.context` and must not unwind.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_expand_macro(text: Utf8Slice, receiver: TextReceiver) -> bool {
+    // SAFETY: Guaranteed by the caller.
+    let Some(parsed) = unsafe { text.as_str() }.and_then(Macro::parse) else {
+        return false;
     };
-    for candidate in numbers::candidates(number) {
-        // SAFETY: `candidate` outlives the call; the rest is guaranteed by the
-        // caller.
-        unsafe { receive(context, Utf8Slice::new(&candidate)) };
-    }
+    receiver.send(&parsed.expand(Timestamp::now()));
+    true
 }
 
-/// Calls `receive` with the expansion, or not at all if `text` is not a macro.
+/// Sends the Braille for Bopomofo text.
 ///
 /// # Safety
-/// `text` must be a valid slice. `receive` must accept `context` and must not
-/// unwind.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_expand_macro(
-    text: Utf8Slice,
-    receive: ReceiveText,
-    context: *mut c_void,
-) {
-    // SAFETY: Guaranteed by the caller.
-    if let Some(expansion) = unsafe { text.as_str() }.and_then(macros::expand) {
-        // SAFETY: `expansion` outlives the call; the rest is guaranteed by the
-        // caller.
-        unsafe { receive(context, Utf8Slice::new(&expansion)) };
-    }
-}
-
-/// Calls `receive` once with the Braille for Bopomofo text.
-///
-/// # Safety
-/// `text` must be a valid slice. `receive` must accept `context` and must not
-/// unwind.
+/// `text` must be a valid slice. `receiver.receive` must be safe to call with
+/// `receiver.context` and must not unwind.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_bopomofo_to_braille(
     text: Utf8Slice,
     ascii: bool,
-    receive: ReceiveText,
-    context: *mut c_void,
+    receiver: TextReceiver,
 ) {
     let notation = if ascii {
         Notation::Ascii
@@ -162,9 +168,6 @@ pub unsafe extern "C" fn mcb_bopomofo_to_braille(
     };
     // SAFETY: Guaranteed by the caller.
     if let Some(text) = unsafe { text.as_str() } {
-        let braille = braille::encode(text, notation);
-        // SAFETY: `braille` outlives the call; the rest is guaranteed by the
-        // caller.
-        unsafe { receive(context, Utf8Slice::new(&braille)) };
+        receiver.send(&braille::encode(text, notation));
     }
 }

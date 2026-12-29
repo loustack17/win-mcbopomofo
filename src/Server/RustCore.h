@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 // Functions implemented in Rust. Keep in sync with rust/src/ffi.rs.
 extern "C" {
@@ -42,14 +43,16 @@ size_t mcb_candidate_usage_weight(const void* usage, McbUtf8Slice reading,
                                   McbUtf8Slice value);
 
 // Receives text that is only valid during the call.
-typedef void (*McbReceiveText)(void* context, McbUtf8Slice text);
+struct McbTextReceiver {
+  void (*receive)(void* context, McbUtf8Slice text);
+  void* context;
+};
 
-void mcb_number_candidates(McbUtf8Slice number, McbReceiveText receive,
-                           void* context);
-void mcb_expand_macro(McbUtf8Slice text, McbReceiveText receive,
-                      void* context);
+void mcb_number_candidates(McbUtf8Slice number, McbTextReceiver receiver);
+// Returns true if `text` is a macro, after sending its expansion.
+bool mcb_expand_macro(McbUtf8Slice text, McbTextReceiver receiver);
 void mcb_bopomofo_to_braille(McbUtf8Slice text, bool ascii,
-                             McbReceiveText receive, void* context);
+                             McbTextReceiver receiver);
 
 }  // extern "C"
 
@@ -57,6 +60,23 @@ namespace McBopomofo {
 
 inline McbUtf8Slice ToSlice(const std::string& text) {
   return {text.data(), text.size()};
+}
+
+// Appends the received text to `output`.
+inline McbTextReceiver AppendTo(std::string& output) {
+  return {[](void* context, McbUtf8Slice text) {
+            static_cast<std::string*>(context)->append(text.data, text.length);
+          },
+          &output};
+}
+
+// Adds each received text to `output`.
+inline McbTextReceiver AppendTo(std::vector<std::string>& output) {
+  return {[](void* context, McbUtf8Slice text) {
+            static_cast<std::vector<std::string>*>(context)->emplace_back(
+                text.data, text.length);
+          },
+          &output};
 }
 
 }  // namespace McBopomofo

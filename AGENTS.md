@@ -17,6 +17,11 @@
 - Link a single Rust static library into each C++ executable. Confine `unsafe` to the FFI and Windows API boundaries and document every use.
 - Gradually reduce maintained C, VBScript, and PowerShell code by consolidating responsibilities and removing verified dead code. Preserve required Windows build and installer integration until a validated replacement exists.
 - Do not rewrite third-party dependencies or alter language statistics just to change GitHub's language chart.
+- When migrating, preserve behavior but redesign for Rust instead of translating line by line.
+- Follow the Rust API Guidelines (https://rust-lang.github.io/api-guidelines/) and the Pragmatic Rust Guidelines (https://microsoft.github.io/rust-guidelines/).
+- Remove functionality that nothing calls instead of porting it.
+- Keep modules private so that the compiler reports dead code.
+- Inject clocks and other environment inputs into logic.
 - Migrate incrementally, preserve input behavior and installation compatibility, and verify each replacement before removing the old path.
 - Review upstream changes against existing fork behavior, reuse current implementations and test targets, and preserve merge ancestry to avoid reapplying the same changes.
 

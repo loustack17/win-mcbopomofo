@@ -53,10 +53,24 @@ mod sys {
     }
 }
 
-const BUFFER_LENGTH: usize = 256;
+/// A moment as ICU counts it: milliseconds since the Unix epoch.
+#[derive(Clone, Copy, Debug)]
+pub struct Timestamp(f64);
+
+impl Timestamp {
+    #[cfg(test)]
+    pub const fn from_millis(millis: f64) -> Self {
+        Self(millis)
+    }
+
+    pub fn now() -> Self {
+        // SAFETY: The function has no preconditions.
+        Self(unsafe { sys::ucal_getNow() })
+    }
+}
 
 /// `UCalendarType`
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum CalendarKind {
     /// The calendar named by the locale.
@@ -65,7 +79,7 @@ pub enum CalendarKind {
 }
 
 /// `UCalendarDateFields`
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum Field {
     Year = 1,
@@ -73,7 +87,7 @@ pub enum Field {
 }
 
 /// `UCalendarDisplayNameType`
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum ZoneName {
     Standard = 0,
@@ -81,7 +95,7 @@ pub enum ZoneName {
 }
 
 /// `UDateFormatStyle`
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[repr(i32)]
 pub enum Style {
     None = -1,
@@ -91,72 +105,73 @@ pub enum Style {
 
 const STYLE_PATTERN: i32 = -2;
 
-/// ICU reports warnings as negative values and errors as positive values.
-fn check(status: i32) -> Option<()> {
-    (status <= 0).then_some(())
+/// Runs one ICU call and discards its result if it reports an error. ICU
+/// reports warnings as negative values and errors as positive values.
+fn call<T>(function: impl FnOnce(&mut i32) -> T) -> Option<T> {
+    let mut status = 0;
+    let result = function(&mut status);
+    (status <= 0).then_some(result)
 }
 
-fn to_string(buffer: &[u16], length: i32, status: i32) -> Option<String> {
-    check(status)?;
+/// Reads the UTF-16 text that `function` writes into a buffer of the given
+/// length.
+fn read_text(function: impl FnOnce(*mut u16, i32, &mut i32) -> i32) -> Option<String> {
+    let mut buffer = [0; 256];
+    let capacity = i32::try_from(buffer.len()).ok()?;
+    let length = call(|status| function(buffer.as_mut_ptr(), capacity, status))?;
     let text = buffer.get(..usize::try_from(length).ok()?)?;
     Some(String::from_utf16_lossy(text))
 }
 
 /// A calendar in the local time zone.
+#[derive(Debug)]
 pub struct Calendar(NonNull<c_void>);
 
 impl Calendar {
-    pub fn now(locale: &CStr, kind: CalendarKind) -> Option<Self> {
-        let mut status = 0;
-        // SAFETY: A null zone selects the default one; `locale` is a C string.
-        let calendar =
-            unsafe { sys::ucal_open(ptr::null(), -1, locale.as_ptr(), kind as i32, &mut status) };
-        let calendar = Self(NonNull::new(calendar)?);
-        check(status)?;
+    pub fn at(time: Timestamp, locale: &CStr, kind: CalendarKind) -> Option<Self> {
+        // The handle is wrapped before the status is checked, so that it is
+        // closed on failure.
+        let calendar = call(|status| {
+            // SAFETY: A null zone selects the default one; `locale` is a C
+            // string.
+            let handle =
+                unsafe { sys::ucal_open(ptr::null(), -1, locale.as_ptr(), kind as i32, status) };
+            NonNull::new(handle).map(Self)
+        })??;
         // SAFETY: The handle is open.
-        unsafe { sys::ucal_setMillis(calendar.0.as_ptr(), sys::ucal_getNow(), &mut status) };
-        check(status)?;
+        call(|status| unsafe { sys::ucal_setMillis(calendar.0.as_ptr(), time.0, status) })?;
         Some(calendar)
     }
 
     pub fn add(&mut self, field: Field, amount: i32) -> Option<()> {
-        let mut status = 0;
         // SAFETY: The handle is open.
-        unsafe { sys::ucal_add(self.0.as_ptr(), field as i32, amount, &mut status) };
-        check(status)
+        call(|status| unsafe { sys::ucal_add(self.0.as_ptr(), field as i32, amount, status) })
     }
 
     pub fn get(&self, field: Field) -> Option<i32> {
-        let mut status = 0;
         // SAFETY: The handle is open.
-        let value = unsafe { sys::ucal_get(self.0.as_ptr(), field as i32, &mut status) };
-        check(status)?;
-        Some(value)
+        call(|status| unsafe { sys::ucal_get(self.0.as_ptr(), field as i32, status) })
     }
 
     pub fn zone_name(&self, kind: ZoneName, locale: &CStr) -> Option<String> {
-        let mut status = 0;
-        let mut buffer = [0; BUFFER_LENGTH];
-        // SAFETY: The handle is open and the buffer has the given length.
-        let length = unsafe {
-            sys::ucal_getTimeZoneDisplayName(
-                self.0.as_ptr(),
-                kind as i32,
-                locale.as_ptr(),
-                buffer.as_mut_ptr(),
-                BUFFER_LENGTH as i32,
-                &mut status,
-            )
-        };
-        to_string(&buffer, length, status)
+        read_text(|buffer, capacity, status| {
+            // SAFETY: The handle is open and the buffer has the given length.
+            unsafe {
+                sys::ucal_getTimeZoneDisplayName(
+                    self.0.as_ptr(),
+                    kind as i32,
+                    locale.as_ptr(),
+                    buffer,
+                    capacity,
+                    status,
+                )
+            }
+        })
     }
 
-    fn millis(&self) -> Option<f64> {
-        let mut status = 0;
+    fn time(&self) -> Option<Timestamp> {
         // SAFETY: The handle is open.
-        let millis = unsafe { sys::ucal_getMillis(self.0.as_ptr(), &mut status) };
-        check(status)?;
-        Some(millis)
+        call(|status| unsafe { sys::ucal_getMillis(self.0.as_ptr(), status) }).map(Timestamp)
     }
 }
 
@@ -167,6 +182,7 @@ impl Drop for Calendar {
     }
 }
 
+#[derive(Debug)]
 pub struct DateFormat(NonNull<c_void>);
 
 impl DateFormat {
@@ -180,43 +196,42 @@ impl DateFormat {
     }
 
     fn open(locale: &CStr, date: i32, time: i32, pattern: &[u16]) -> Option<Self> {
-        let mut status = 0;
-        // SAFETY: A null zone selects the default one, `locale` is a C string,
-        // and the pattern is only read for the given length.
-        let format = unsafe {
-            sys::udat_open(
-                time,
-                date,
-                locale.as_ptr(),
-                ptr::null(),
-                -1,
-                pattern.as_ptr(),
-                i32::try_from(pattern.len()).ok()?,
-                &mut status,
-            )
-        };
-        let format = Self(NonNull::new(format)?);
-        check(status)?;
-        Some(format)
+        let pattern_length = i32::try_from(pattern.len()).ok()?;
+        call(|status| {
+            // SAFETY: A null zone selects the default one, `locale` is a C
+            // string, and the pattern is only read for the given length.
+            let handle = unsafe {
+                sys::udat_open(
+                    time,
+                    date,
+                    locale.as_ptr(),
+                    ptr::null(),
+                    -1,
+                    pattern.as_ptr(),
+                    pattern_length,
+                    status,
+                )
+            };
+            NonNull::new(handle).map(Self)
+        })?
     }
 
     pub fn format(&self, calendar: &Calendar) -> Option<String> {
-        let millis = calendar.millis()?;
-        let mut status = 0;
-        let mut buffer = [0; BUFFER_LENGTH];
-        // SAFETY: The handle is open and the buffer has the given length. The
-        // field position is optional.
-        let length = unsafe {
-            sys::udat_format(
-                self.0.as_ptr(),
-                millis,
-                buffer.as_mut_ptr(),
-                BUFFER_LENGTH as i32,
-                ptr::null_mut(),
-                &mut status,
-            )
-        };
-        to_string(&buffer, length, status)
+        let time = calendar.time()?;
+        read_text(|buffer, capacity, status| {
+            // SAFETY: The handle is open and the buffer has the given length.
+            // The field position is optional.
+            unsafe {
+                sys::udat_format(
+                    self.0.as_ptr(),
+                    time.0,
+                    buffer,
+                    capacity,
+                    ptr::null_mut(),
+                    status,
+                )
+            }
+        })
     }
 }
 

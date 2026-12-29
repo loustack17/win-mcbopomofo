@@ -1,22 +1,18 @@
-//! Expands dictionary entries such as `MACRO@DATE_TODAY_SHORT` into the current
-//! date, time or year.
+//! Expands dictionary entries such as `MACRO@DATE_TODAY_SHORT` into the date,
+//! time or year of a given moment.
 
 use std::ffi::CStr;
 
-use crate::icu::{Calendar, CalendarKind, DateFormat, Field, Style, ZoneName};
+use crate::icu::{Calendar, CalendarKind, DateFormat, Field, Style, Timestamp, ZoneName};
 
 const PREFIX: &str = "MACRO@";
+const WEEKDAY: &str = "EEEE";
 
 /// The locale decides both the calendar and the language.
 const TAIWAN: &CStr = c"zh_Hant_TW";
 const ROC: &CStr = c"zh_Hant_TW@calendar=roc";
 const CHINESE: &CStr = c"zh_Hant_TW@calendar=chinese";
 const JAPANESE: &CStr = c"ja_JP@calendar=japanese";
-
-const YEAR: &str = "y";
-const ERA_YEAR: &str = "Gy";
-const WEEKDAY: &str = "EEEE";
-const WEEKDAY_SHORT: &str = "E";
 
 const STEMS: [&str; 10] = ["癸", "甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬"];
 const BRANCHES: [&str; 12] = [
@@ -27,99 +23,176 @@ const ANIMALS: [&str; 12] = [
     "豬", "鼠", "牛", "虎", "兔", "龍", "蛇", "馬", "羊", "猴", "雞", "狗",
 ];
 
-/// Returns `None` if the text is not a known macro. A macro expands to an empty
-/// text if ICU fails.
-pub fn expand(text: &str) -> Option<String> {
-    let name = text.strip_prefix(PREFIX)?;
-    let result = match name {
-        "TIME_NOW_SHORT" => time(Style::Short),
-        "TIME_NOW_MEDIUM" => time(Style::Medium),
-        "TIMEZONE_STANDARD" => zone(ZoneName::Standard),
-        "TIMEZONE_GENERIC_SHORT" => zone(ZoneName::ShortStandard),
-        _ => return expand_date(name).or_else(|| expand_year(name)),
-    };
-    Some(result.unwrap_or_default())
+/// A parsed macro, ready to be expanded at any moment.
+#[derive(Clone, Copy, Debug)]
+pub enum Macro {
+    Time(Style),
+    Zone(ZoneName),
+    /// A date `days` away from today.
+    Date {
+        days: i32,
+        locale: &'static CStr,
+        format: Date,
+    },
+    /// A year `years` away from this one.
+    Year {
+        years: i32,
+        format: Year,
+    },
 }
 
-fn expand_date(name: &str) -> Option<String> {
-    let (day, kind) = name.strip_prefix("DATE_")?.split_once('_')?;
-    // The names ending in 2 use 禮拜 instead of 星期.
-    let (day, colloquial) = match day.strip_suffix('2') {
-        Some(day) => (day, true),
-        None => (day, false),
-    };
-    let offset = match day {
-        "YESTERDAY" => -1,
-        "TODAY" => 0,
-        "TOMORROW" => 1,
-        _ => return None,
-    };
-    let result = match (kind, colloquial) {
-        ("SHORT", false) => date(TAIWAN, offset, Style::Short),
-        ("MEDIUM", false) => date(TAIWAN, offset, Style::Medium),
-        ("MEDIUM_ROC", false) => date(ROC, offset, Style::Medium),
-        ("MEDIUM_CHINESE", false) => date(CHINESE, offset, Style::Medium),
-        ("MEDIUM_JAPANESE", false) => date(JAPANESE, offset, Style::Medium),
-        ("WEEKDAY", false) => pattern(TAIWAN, Field::Date, offset, WEEKDAY),
-        ("WEEKDAY", true) => pattern(TAIWAN, Field::Date, offset, WEEKDAY)
-            .map(|weekday| weekday.replacen("星期", "禮拜", 1)),
-        ("WEEKDAY_SHORT", false) => pattern(TAIWAN, Field::Date, offset, WEEKDAY_SHORT),
-        ("WEEKDAY_JAPANESE", false) => pattern(JAPANESE, Field::Date, offset, WEEKDAY),
-        _ => return None,
-    };
-    Some(result.unwrap_or_default())
+#[derive(Clone, Copy, Debug)]
+pub enum Date {
+    Styled(Style),
+    Pattern(&'static str),
+    /// The weekday with 禮拜 instead of 星期.
+    ColloquialWeekday,
 }
 
-fn expand_year(name: &str) -> Option<String> {
-    let (year, kind) = name.split_once("_YEAR_")?;
-    let offset = match year {
-        "LAST" => -1,
-        "THIS" => 0,
-        "NEXT" => 1,
-        _ => return None,
-    };
-    let result = match kind {
-        "PLAIN" => pattern(TAIWAN, Field::Year, offset, YEAR),
-        "PLAIN_WITH_ERA" => pattern(TAIWAN, Field::Year, offset, ERA_YEAR),
-        "ROC" => pattern(ROC, Field::Year, offset, ERA_YEAR),
-        "JAPANESE" => pattern(JAPANESE, Field::Year, offset, ERA_YEAR),
-        "GANZHI" => current_year().map(|year| sexagenary(year + offset, &STEMS, &BRANCHES)),
-        "CHINESE_ZODIAC" => {
-            current_year().map(|year| sexagenary(year + offset, &ELEMENTS, &ANIMALS))
+#[derive(Clone, Copy, Debug)]
+pub enum Year {
+    Pattern(&'static CStr, &'static str),
+    Ganzhi,
+    Zodiac,
+}
+
+impl Macro {
+    /// Returns `None` if the text is not a known macro.
+    pub fn parse(text: &str) -> Option<Self> {
+        let name = text.strip_prefix(PREFIX)?;
+        Some(match name {
+            "TIME_NOW_SHORT" => Self::Time(Style::Short),
+            "TIME_NOW_MEDIUM" => Self::Time(Style::Medium),
+            "TIMEZONE_STANDARD" => Self::Zone(ZoneName::Standard),
+            "TIMEZONE_GENERIC_SHORT" => Self::Zone(ZoneName::ShortStandard),
+            _ => match name.strip_prefix("DATE_") {
+                Some(date) => Self::parse_date(date)?,
+                None => Self::parse_year(name)?,
+            },
+        })
+    }
+
+    fn parse_date(name: &str) -> Option<Self> {
+        let (day, format) = name.split_once('_')?;
+        // The names ending in 2 are the colloquial ones.
+        let (day, colloquial) = match day.strip_suffix('2') {
+            Some(day) => (day, true),
+            None => (day, false),
+        };
+        let days = match day {
+            "YESTERDAY" => -1,
+            "TODAY" => 0,
+            "TOMORROW" => 1,
+            _ => return None,
+        };
+        let (locale, format) = match (format, colloquial) {
+            ("SHORT", false) => (TAIWAN, Date::Styled(Style::Short)),
+            ("MEDIUM", false) => (TAIWAN, Date::Styled(Style::Medium)),
+            ("MEDIUM_ROC", false) => (ROC, Date::Styled(Style::Medium)),
+            ("MEDIUM_CHINESE", false) => (CHINESE, Date::Styled(Style::Medium)),
+            ("MEDIUM_JAPANESE", false) => (JAPANESE, Date::Styled(Style::Medium)),
+            ("WEEKDAY", false) => (TAIWAN, Date::Pattern(WEEKDAY)),
+            ("WEEKDAY", true) => (TAIWAN, Date::ColloquialWeekday),
+            ("WEEKDAY_SHORT", false) => (TAIWAN, Date::Pattern("E")),
+            ("WEEKDAY_JAPANESE", false) => (JAPANESE, Date::Pattern(WEEKDAY)),
+            _ => return None,
+        };
+        Some(Self::Date {
+            days,
+            locale,
+            format,
+        })
+    }
+
+    fn parse_year(name: &str) -> Option<Self> {
+        const ERA_YEAR: &str = "Gy";
+
+        let (year, format) = name.split_once("_YEAR_")?;
+        let years = match year {
+            "LAST" => -1,
+            "THIS" => 0,
+            "NEXT" => 1,
+            _ => return None,
+        };
+        let format = match format {
+            "PLAIN" => Year::Pattern(TAIWAN, "y"),
+            "PLAIN_WITH_ERA" => Year::Pattern(TAIWAN, ERA_YEAR),
+            "ROC" => Year::Pattern(ROC, ERA_YEAR),
+            "JAPANESE" => Year::Pattern(JAPANESE, ERA_YEAR),
+            "GANZHI" => Year::Ganzhi,
+            "CHINESE_ZODIAC" => Year::Zodiac,
+            _ => return None,
+        };
+        Some(Self::Year { years, format })
+    }
+
+    /// The text is empty if ICU fails, except that a year keeps its 年.
+    pub fn expand(self, now: Timestamp) -> String {
+        let mut expansion = self.evaluate(now).unwrap_or_default();
+        if matches!(self, Self::Year { .. }) {
+            expansion.push('年');
         }
-        _ => return None,
-    };
-    Some(result.unwrap_or_default() + "年")
+        expansion
+    }
+
+    fn evaluate(self, now: Timestamp) -> Option<String> {
+        match self {
+            Self::Time(style) => {
+                let calendar = Calendar::at(now, TAIWAN, CalendarKind::Default)?;
+                DateFormat::with_styles(TAIWAN, Style::None, style)?.format(&calendar)
+            }
+            Self::Zone(name) => {
+                Calendar::at(now, TAIWAN, CalendarKind::Default)?.zone_name(name, TAIWAN)
+            }
+            Self::Date {
+                days,
+                locale,
+                format,
+            } => {
+                let mut calendar = Calendar::at(now, locale, CalendarKind::Default)?;
+                calendar.add(Field::Date, days)?;
+                format.format(&calendar, locale)
+            }
+            Self::Year { years, format } => format.evaluate(now, years),
+        }
+    }
 }
 
-fn date(locale: &CStr, days: i32, style: Style) -> Option<String> {
-    let mut calendar = Calendar::now(locale, CalendarKind::Default)?;
-    calendar.add(Field::Date, days)?;
-    DateFormat::with_styles(locale, style, Style::None)?.format(&calendar)
+impl Date {
+    fn format(self, calendar: &Calendar, locale: &CStr) -> Option<String> {
+        match self {
+            Self::Styled(style) => {
+                DateFormat::with_styles(locale, style, Style::None)?.format(calendar)
+            }
+            Self::Pattern(pattern) => DateFormat::with_pattern(locale, pattern)?.format(calendar),
+            Self::ColloquialWeekday => DateFormat::with_pattern(locale, WEEKDAY)?
+                .format(calendar)
+                .map(|weekday| weekday.replacen("星期", "禮拜", 1)),
+        }
+    }
 }
 
-fn time(style: Style) -> Option<String> {
-    let calendar = Calendar::now(TAIWAN, CalendarKind::Default)?;
-    DateFormat::with_styles(TAIWAN, Style::None, style)?.format(&calendar)
-}
-
-fn pattern(locale: &CStr, field: Field, amount: i32, pattern: &str) -> Option<String> {
-    let mut calendar = Calendar::now(locale, CalendarKind::Default)?;
-    calendar.add(field, amount)?;
-    DateFormat::with_pattern(locale, pattern)?.format(&calendar)
-}
-
-fn zone(kind: ZoneName) -> Option<String> {
-    Calendar::now(TAIWAN, CalendarKind::Default)?.zone_name(kind, TAIWAN)
-}
-
-fn current_year() -> Option<i32> {
-    Calendar::now(TAIWAN, CalendarKind::Gregorian)?.get(Field::Year)
+impl Year {
+    fn evaluate(self, now: Timestamp, years: i32) -> Option<String> {
+        let cycle = |first, second| {
+            let year = Calendar::at(now, TAIWAN, CalendarKind::Gregorian)?.get(Field::Year)?;
+            Some(sexagenary(year + years, first, second))
+        };
+        match self {
+            Self::Pattern(locale, pattern) => {
+                let mut calendar = Calendar::at(now, locale, CalendarKind::Default)?;
+                calendar.add(Field::Year, years)?;
+                DateFormat::with_pattern(locale, pattern)?.format(&calendar)
+            }
+            Self::Ganzhi => cycle(&STEMS, &BRANCHES),
+            Self::Zodiac => cycle(&ELEMENTS, &ANIMALS),
+        }
+    }
 }
 
 /// Names a year of the 60-year cycle, in which 4 CE is the first year.
 fn sexagenary(year: i32, first: &[&str; 10], second: &[&str; 12]) -> String {
-    let position = (year - 3).rem_euclid(60) as usize;
+    let position = usize::try_from((year - 3).rem_euclid(60)).unwrap_or_default();
     [first[position % 10], second[position % 12]].concat()
 }
 
@@ -130,8 +203,13 @@ mod tests {
     const DAYS: [&str; 3] = ["YESTERDAY", "TODAY", "TOMORROW"];
     const YEARS: [&str; 3] = ["LAST", "THIS", "NEXT"];
 
+    /// Monday, 15 June 2026, 11:30 UTC: the same date from UTC-11 to UTC+12.
+    const NOW: Timestamp = Timestamp::from_millis(1_781_523_000_000.0);
+
     fn expanded(name: &str) -> String {
-        expand(&format!("{PREFIX}{name}")).unwrap_or_else(|| panic!("unknown macro {name}"))
+        Macro::parse(&format!("{PREFIX}{name}"))
+            .unwrap_or_else(|| panic!("unknown macro {name}"))
+            .expand(NOW)
     }
 
     #[test]
@@ -150,8 +228,6 @@ mod tests {
             ] {
                 assert!(!expanded(&format!("DATE_{day}{kind}")).is_empty());
             }
-            assert!(expanded(&format!("DATE_{day}_WEEKDAY")).starts_with("星期"));
-            assert!(expanded(&format!("DATE_{day}2_WEEKDAY")).starts_with("禮拜"));
         }
         for year in YEARS {
             for kind in [
@@ -165,7 +241,6 @@ mod tests {
                 let result = expanded(&format!("{year}_YEAR_{kind}"));
                 assert!(result.len() > "年".len() && result.ends_with('年'));
             }
-            assert!(expanded(&format!("{year}_YEAR_ROC")).starts_with("民國"));
         }
         for name in [
             "TIME_NOW_SHORT",
@@ -174,6 +249,71 @@ mod tests {
             "TIMEZONE_GENERIC_SHORT",
         ] {
             assert!(!expanded(name).is_empty());
+        }
+    }
+
+    #[test]
+    fn weekdays_of_the_given_moment() {
+        for (day, weekday, short, japanese) in [
+            ("YESTERDAY", "日", "週日", "日曜日"),
+            ("TODAY", "一", "週一", "月曜日"),
+            ("TOMORROW", "二", "週二", "火曜日"),
+        ] {
+            let name = |kind: &str| expanded(&format!("DATE_{day}{kind}"));
+            assert_eq!(name("_WEEKDAY"), format!("星期{weekday}"));
+            assert_eq!(name("2_WEEKDAY"), format!("禮拜{weekday}"));
+            assert_eq!(name("_WEEKDAY_SHORT"), short);
+            assert_eq!(name("_WEEKDAY_JAPANESE"), japanese);
+        }
+    }
+
+    #[test]
+    fn years_of_the_given_moment() {
+        for (year, expected) in [
+            (
+                "LAST",
+                [
+                    "2025年",
+                    "西元2025年",
+                    "民國114年",
+                    "令和7年",
+                    "乙巳年",
+                    "木蛇年",
+                ],
+            ),
+            (
+                "THIS",
+                [
+                    "2026年",
+                    "西元2026年",
+                    "民國115年",
+                    "令和8年",
+                    "丙午年",
+                    "火馬年",
+                ],
+            ),
+            (
+                "NEXT",
+                [
+                    "2027年",
+                    "西元2027年",
+                    "民國116年",
+                    "令和9年",
+                    "丁未年",
+                    "火羊年",
+                ],
+            ),
+        ] {
+            let actual = [
+                "PLAIN",
+                "PLAIN_WITH_ERA",
+                "ROC",
+                "JAPANESE",
+                "GANZHI",
+                "CHINESE_ZODIAC",
+            ]
+            .map(|kind| expanded(&format!("{year}_YEAR_{kind}")));
+            assert_eq!(actual, expected);
         }
     }
 
@@ -190,7 +330,7 @@ mod tests {
             "MACRO@THIS_YEAR_",
             "DATE_TODAY_SHORT",
         ] {
-            assert_eq!(expand(text), None, "{text}");
+            assert!(Macro::parse(text).is_none(), "{text}");
         }
     }
 
