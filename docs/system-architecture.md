@@ -22,25 +22,24 @@ The core entry point is in `src/Server/main.cpp`.
 Main responsibilities:
 
 - Start `NamedPipeServer`.
-- Create `KeyHandler`.
-- Create `InputController`.
+- Create `InputController`, which owns the input session.
 - Load and apply `Settings`.
 - Monitor configuration and user phrase files on the file system, and reload the
   affected runtime data when those files change.
 - Receive key event / select candidate / reload / reset commands from the Client.
-- Map `InputState` to `IPC::StateUpdatePayload`.
+- Forward the `IPC::StateUpdatePayload` that `InputController` builds.
 - Own and render the custom `CandidateWindow` and `TooltipWindow` HWNDs.
 
 The Server itself can be divided into two layers:
 
-- `KeyHandler`
-  The pure input method logic layer, determining input, character selection, punctuation, special modes, and state transitions.
+- `Session` (Rust, `rust/src/session.rs`)
+  The input method logic: composing, candidate and menu keys, highlight and page, punctuation, special modes, and state transitions. It returns what has to happen outside of it as a list of effects.
 - `InputController`
-  The interaction coordination layer, responsible for:
-    - Determining whether to enter candidate key handling.
-    - Managing `candidateIndex_`.
-    - Handling page turning, moving, canceling, and selecting candidates.
-    - Converting `Committing` into `UIInterface::CommitString()`.
+  The C++ layer around the session, responsible for:
+    - Passing keys, clicks, resets and settings to the session.
+    - Performing its effects after the call has returned: committing, beeping, adding or excluding user phrases, and opening dictionary services.
+    - Converting the session's view into `IPC::StateUpdatePayload`.
+    - OpenCC set-up and the candidate window settings.
 
 ### Client
 
@@ -101,28 +100,23 @@ This has several consequences:
 
 - The same key can have different meanings in different states. For example,
   `Space`, `Enter`, `Esc`, and arrow keys are interpreted differently in
-  `Inputting`, `ChoosingCandidate`, `AssociatedPhrases`, `NumberInput`, or
-  `CustomMenu`.
+  inputting, a candidate list, associated phrases, number input, or a menu.
 - The UI is a projection of state, not the source of truth. Candidate lists,
   composing text, cursor position, marks, hints, tooltips, and candidate window
-  behavior are derived from `InputState` and converted into
+  behavior are derived from the session state and converted into
   `IPC::StateUpdatePayload`.
-- Text commit is also modeled as a state transition. `Committing` is consumed by
-  `InputController`, converted into `UIInterface::CommitString()`, and then the
-  controller returns to `Empty`.
-- Reset and cancellation are explicit state transitions. For example,
-  `EmptyIgnoringPrevious` means the previous composing buffer should be
-  discarded rather than committed.
+- Text commit is an effect of the session, which `InputController` turns into
+  `UIInterface::commitString()`.
+- Reset and cancellation are explicit. Losing the focus commits the composed
+  text, while cancelling discards it.
 
-The practical reducer pipeline is:
+The pipeline for one event is:
 
 ```text
-InputController::handleKey(old state, key)
-    -> KeyHandler / candidate handling
-    -> new InputState
-    -> InputController::enterNewState(previous state, new state)
-    -> commit/reset/candidateIndex side effects
-    -> InputController::buildStateUpdatePayload(current state)
+InputController::handleKey(key)
+    -> Session::press(key): old state -> new state, plus effects
+    -> InputController performs the effects in order
+    -> InputController::buildStateUpdatePayload() from Session::view()
     -> Client TSF composition and UI update
 ```
 
@@ -140,20 +134,16 @@ process.
 3. The Client converts the key press into an `IPC::KeyEventPayload`, including the focused HWND and screen-space anchor rectangle when available.
 4. The payload is sent to the Server via Named Pipe.
 5. The Server calls `InputController::HandleKey()`.
-6. `InputController` may further call `KeyHandler` or candidate handling logic.
-7. `ServerUI` converts the result into a `StateUpdatePayload`.
+6. `InputController` passes the key to the input session and performs its effects.
+7. `InputController` builds a `StateUpdatePayload` from the session's view.
 8. The payload is returned to the Client.
 9. The Client applies the result in `CStateEditSession::DoEditSession()`.
 
 ### Candidate Selection Flow
 
 1. The user presses a number, Enter, or the space bar to turn the page in candidate mode.
-2. The Server's `InputController::HandleCandidateKey()` updates `candidateIndex_` or calls `SelectCandidate()`.
-3. If a candidate is selected, `InputController` may enter:
-   - `Committing`
-   - Another candidate state
-   - `Inputting`
-   - `Empty`
+2. The input session moves the highlight or selects an item.
+3. Selecting an item may commit text, show another list, return to composing, or empty the session.
 4. The Client updates the preedit or commits directly based on the payload.
 
 ### File-System Reload Flow
@@ -171,16 +161,13 @@ to restart.
 
 The system has an important division of labor:
 
-- `InputState`
-  Is a logical state and does not guarantee it can be displayed directly.
+- `State` (in `rust/src/state.rs`)
+  Is a logical state. What it shows is derived from it by `rust/src/session/view.rs`.
 - `StateUpdatePayload`
   Is a display state; it is a UI projection prepared by the Server for the Windows Client.
 
-For example:
-
-- `SelectingFeature` is logically a candidate-only state.
-- It is not `NotEmpty`.
-- Therefore, a fake composing buffer should not be forcibly inserted into it.
+For example, the feature menu is a candidate-only state, so a fake composing
+buffer should not be forcibly inserted into it.
 
 This boundary is important because whether the Client creates a composition or performs a direct commit is determined by the payload contents, not directly by the state type name.
 

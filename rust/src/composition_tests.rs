@@ -531,10 +531,7 @@ fn a_marking_splits_the_text_in_either_direction() {
         let marking = composition.marking(words(&dictionary), begin, FontAnnotation::Off);
         assert_eq!(marking.text, "高科技");
         assert_eq!(marking.cursor, cursor * "高".len());
-        assert_eq!(
-            [marking.head, marking.marked, marking.tail],
-            ["高", "科技", ""]
-        );
+        assert_eq!([marking.head, marking.marked], ["高", "科技"]);
         assert_eq!(marking.readings, ["ㄎㄜ", "ㄐㄧˋ"]);
         assert_eq!(marking.status, MarkingStatus::AlreadyExists);
     }

@@ -145,7 +145,6 @@ pub struct Marking {
     pub cursor: usize,
     pub head: String,
     pub marked: String,
-    pub tail: String,
     pub readings: Vec<String>,
     pub status: MarkingStatus,
 }
@@ -174,7 +173,6 @@ pub fn mark(
     };
     Marking {
         head: text[..first].to_owned(),
-        tail: text[last..].to_owned(),
         cursor: at_cursor.cursor,
         text,
         marked,

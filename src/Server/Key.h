@@ -30,12 +30,12 @@
 
 namespace McBopomofo {
 
-// Encapsulates the keys accepted by KeyHandler. This class never attempts to
-// represent all key states that a generic input method framework desires to
-// handle. Instead, this class only reflects the keys KeyHandler will handle.
+// Encapsulates the keys accepted by the input method. This class never attempts
+// to represent all key states that a generic input method framework desires to
+// handle. Instead, this class only reflects the keys the input method handles.
 //
 // This is not always a perfect representation (for example, shift muddles the
-// picture), but is sufficient for KeyHandler's needs.
+// picture), but is sufficient for the input method's needs.
 struct Key {
   enum class KeyName {
     ASCII,
@@ -85,17 +85,6 @@ struct Key {
   static Key namedKey(KeyName name, bool shiftPressed = false,
                       bool ctrlPressed = false, bool isFromNumberPad = false) {
     return Key(0, name, shiftPressed, ctrlPressed, isFromNumberPad);
-  }
-
-  // Regardless of the shift state.
-  [[nodiscard]] bool isCursorKeys() const {
-    return name == KeyName::LEFT || name == KeyName::RIGHT ||
-           name == KeyName::HOME || name == KeyName::END;
-  }
-
-  // Regardless of the shift state.
-  [[nodiscard]] bool isDeleteKeys() const {
-    return ascii == BACKSPACE || ascii == DELETE;
   }
 };
 

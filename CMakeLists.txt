@@ -87,18 +87,6 @@ target_link_libraries(BugReproTest PRIVATE
 )
 add_test(NAME BugReproTest COMMAND BugReproTest)
 
-add_executable(CandidateUsageTest tests/CandidateUsageTest.cpp)
-target_include_directories(CandidateUsageTest PRIVATE
-    ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
-target_link_libraries(CandidateUsageTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
-add_test(NAME CandidateUsageTest COMMAND CandidateUsageTest)
-
-add_executable(MigratedFeaturesTest tests/MigratedFeaturesTest.cpp)
-target_include_directories(MigratedFeaturesTest PRIVATE
-    ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
-target_link_libraries(MigratedFeaturesTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
-add_test(NAME MigratedFeaturesTest COMMAND MigratedFeaturesTest)
-
 # Upstream engine tests. Upstream builds them as C++17, where u8 literals are
 # char. They read data.txt from the working directory and skip without it.
 set(ENGINE_DIR ${CMAKE_SOURCE_DIR}/src/Server/Engine)

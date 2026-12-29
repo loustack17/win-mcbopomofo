@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.0-alpha.10
+
+Test build from the `rust` branch.
+
+- Move key handling and candidate selection to Rust. The input engine is now all Rust; typing works as before, apart from the fixes below.
+- A newly opened list starts at its first item. Going back to the previous list keeps the item that was highlighted.
+- Shift+number now selects from the page that is shown, not always from the first page.
+- Switching to another window during number input or transliteration no longer enters the label such as `[數字]`.
+- Pressing the backtick twice now opens the feature menu without leaving the punctuation symbol behind.
+- After adding or excluding a phrase from the candidate menu, the cursor returns to where it was.
+- Pressing `?` on a marked phrase or a candidate with no dictionary installed now beeps, instead of showing an empty menu or doing nothing.
+- Switching to another window while the punctuation list is open no longer enters the symbol it shows.
+- Shift+Space with an unfinished reading now beeps, instead of entering the Bopomofo symbols.
+- Typing no longer beeps when there is no associated phrase to suggest.
+- Fix a typo in the Chinese text of the menu item that excludes a phrase.
+
 ## 2.0.0-alpha.9
 
 Test build from the `rust` branch.

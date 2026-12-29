@@ -29,18 +29,16 @@ pub struct Words<'a> {
 }
 
 impl Words<'_> {
-    fn unigrams(self, reading: &str) -> Vec<Unigram> {
+    pub fn unigrams(self, reading: &str) -> Vec<Unigram> {
         self.dictionary.unigrams(reading, || self.now)
     }
 
-    fn knows(self, reading: &str) -> bool {
+    pub fn knows(self, reading: &str) -> bool {
         self.dictionary.has_unigrams(reading, || self.now)
     }
 }
 
 #[derive(Clone, Copy, Debug)]
-#[repr(C)]
-#[allow(dead_code, reason = "C++ names the variants")]
 pub enum CursorMove {
     Left,
     Right,
@@ -49,8 +47,6 @@ pub enum CursorMove {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[repr(C)]
-#[allow(dead_code, reason = "C++ names the variants")]
 pub enum Deletion {
     BeforeCursor,
     AfterCursor,

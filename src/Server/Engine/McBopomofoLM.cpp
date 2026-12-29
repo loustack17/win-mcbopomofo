@@ -125,12 +125,6 @@ void McBopomofoLM::setExternalConverter(Converter externalConverter) {
   externalConverter_ = std::move(externalConverter);
 }
 
-std::string McBopomofoLM::convertMacro(const std::string& input) const {
-  std::string expansion;
-  return mcb_expand_macro(ToSlice(input), AppendTo(expansion)) ? expansion
-                                                               : input;
-}
-
 void McBopomofoLM::loadLanguageModel(const char* data, size_t length) {
   mcb_dictionary_load_data(dictionary_.get(), kMcbModel, {data, length});
 }

@@ -9,16 +9,15 @@ use std::path::{Path, PathBuf};
 
 use crate::annotation::{AnnotationDatabase, Annotator};
 use crate::braille::Notation;
-use crate::completions::{self, Completion, PrefixSearch, Word};
-use crate::composed_text::{AnnotationUse, FontAnnotation, MarkingStatus, OutputForm};
-use crate::composition::{Composition, CursorAfterChoice, CursorMove, Deletion, Words};
+use crate::composed_text::OutputForm;
 use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
 use crate::icu::Timestamp;
-use crate::input_modes::{InputMode, Outcome};
+use crate::key::{Key, KeyName};
 use crate::keyboard_layout::KeyboardLayout;
-use crate::macros::Macro;
+use crate::messages::Messages;
 use crate::phrase_table::TextSource;
-use crate::reading_grid::{Candidate, join_readings};
+use crate::session::{Effect, SelectionStyle, Session, Sources};
+use crate::settings::{SelectionAction, SessionSettings, TypingMode};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -134,40 +133,6 @@ impl UnigramReceiver {
 pub struct AnnotationFlags {
     has_variant_selector: bool,
     has_pua: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ReadingState {
-    is_empty: bool,
-    has_tone: bool,
-    has_tone_only: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub enum FfiModeOutcome {
-    NotHandled,
-    Refused,
-    Changed,
-    Committed,
-    Failed,
-    Left,
-}
-
-/// C++ keys are `char`, whose signedness depends on the target.
-fn key_byte(key: c_char) -> u8 {
-    u8::from_ne_bytes(key.to_ne_bytes())
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_expand_macro(text: Utf8Slice, receiver: TextReceiver) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let Some(parsed) = unsafe { text.as_str() }.and_then(Macro::parse) else {
-        return false;
-    };
-    receiver.send(&parsed.expand(Timestamp::now()));
-    true
 }
 
 #[unsafe(no_mangle)]
@@ -333,410 +298,43 @@ pub unsafe extern "C" fn mcb_annotator_annotate(
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct CandidateReceiver {
-    receive: unsafe extern "C" fn(
-        context: *mut c_void,
-        reading: Utf8Slice,
-        value: Utf8Slice,
-        raw_value: Utf8Slice,
-    ),
-    context: *mut c_void,
+/// C++ keys are `char`, whose signedness depends on the target.
+fn key_byte(key: c_char) -> u8 {
+    u8::from_ne_bytes(key.to_ne_bytes())
 }
 
-impl CandidateReceiver {
-    /// The candidates of a phrase show its value as the dictionary has it.
-    fn send_completions(self, completions: &[Completion]) {
-        for completion in completions {
-            self.send(Candidate {
-                reading: &completion.reading,
-                value: &completion.value,
-                raw_value: &completion.value,
-            });
-        }
-    }
-
-    fn send(self, candidate: Candidate) {
-        let reading = Utf8Slice::new(candidate.reading);
-        let value = Utf8Slice::new(candidate.value);
-        let raw_value = Utf8Slice::new(candidate.raw_value);
-        // SAFETY: Only C callers bound by the module contract build receivers.
-        unsafe { (self.receive)(self.context, reading, value, raw_value) };
-    }
-}
-
-/// The dictionary as it reads now.
-unsafe fn words_of<'a>(dictionary: *const Dictionary) -> Words<'a> {
+unsafe fn owned_text(text: Utf8Slice) -> String {
     // SAFETY: The caller upholds the module contract.
-    let dictionary = unsafe { &*dictionary };
-    Words {
-        dictionary,
-        now: Timestamp::now(),
-    }
-}
-
-/// `annotator` may be null.
-unsafe fn font_annotation<'a>(enabled: bool, annotator: *const Annotator) -> FontAnnotation<'a> {
-    if enabled {
-        // SAFETY: The caller upholds the module contract.
-        FontAnnotation::On(unsafe { annotator.as_ref() })
-    } else {
-        FontAnnotation::Off
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn mcb_composition_new() -> *mut Composition {
-    Box::into_raw(Box::default())
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_free(composition: *mut Composition) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { free_handle(composition) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_set_layout(
-    composition: *mut Composition,
-    layout: KeyboardLayout,
-) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }
-        .reading_mut()
-        .set_layout(layout);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_set_selects_after_cursor(
-    composition: *mut Composition,
-    selects_after_cursor: bool,
-) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.set_selects_after_cursor(selects_after_cursor);
-}
-
-/// An empty path keeps the usage counts in memory only.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_set_usage_path(
-    composition: *mut Composition,
-    path: Utf8Slice,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, path) = unsafe { (&mut *composition, path.as_str()) };
-    composition.set_usage_path(path.filter(|path| !path.is_empty()).map(PathBuf::from));
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_accepts_key(
-    composition: *const Composition,
-    key: c_char,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &*composition }.reading().accepts(key_byte(key))
-}
-
-/// Returns false, changing nothing, when the key is not accepted.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_push_key(
-    composition: *mut Composition,
-    key: c_char,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }
-        .reading_mut()
-        .push(key_byte(key))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_reading_backspace(composition: *mut Composition) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.reading_mut().backspace();
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_clear_reading(composition: *mut Composition) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.reading_mut().clear();
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_reading_state(
-    composition: *const Composition,
-) -> ReadingState {
-    // SAFETY: The caller upholds the module contract.
-    let syllable = unsafe { &*composition }.reading().syllable();
-    ReadingState {
-        is_empty: syllable.is_empty(),
-        has_tone: syllable.has_tone(),
-        has_tone_only: syllable.has_tone_only(),
-    }
+    unsafe { text.as_str() }.unwrap_or_default().to_owned()
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct Position {
-    length: usize,
-    cursor: usize,
+pub struct FfiKey {
+    character: c_char,
+    name: KeyName,
+    shift: bool,
+    ctrl: bool,
+    from_number_pad: bool,
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_position(composition: *const Composition) -> Position {
-    // SAFETY: The caller upholds the module contract.
-    let composition = unsafe { &*composition };
-    Position {
-        length: composition.readings().len(),
-        cursor: composition.cursor(),
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_candidate_position(
-    composition: *const Composition,
-    cursor: usize,
-) -> usize {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &*composition }.candidate_position(cursor)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_clear(composition: *mut Composition) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.clear();
-}
-
-/// Returns false when the dictionary has no word for the reading.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_compose_reading(
-    composition: *mut Composition,
-    dictionary: *const Dictionary,
-    apply_memory: bool,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words) = unsafe { (&mut *composition, words_of(dictionary)) };
-    composition.compose_reading(words, apply_memory)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_insert(
-    composition: *mut Composition,
-    dictionary: *const Dictionary,
-    reading: Utf8Slice,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words, reading) = unsafe {
-        (
-            &mut *composition,
-            words_of(dictionary),
-            reading.as_str().unwrap_or_default(),
-        )
-    };
-    composition.insert(words, reading);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_insert_with_value(
-    composition: *mut Composition,
-    dictionary: *const Dictionary,
-    reading: Utf8Slice,
-    value: Utf8Slice,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words, reading, value) = unsafe {
-        (
-            &mut *composition,
-            words_of(dictionary),
-            reading.as_str().unwrap_or_default(),
-            value.as_str().unwrap_or_default(),
-        )
-    };
-    composition.insert_with_value(words, reading, value);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_delete(
-    composition: *mut Composition,
-    dictionary: *const Dictionary,
-    deletion: Deletion,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words) = unsafe { (&mut *composition, words_of(dictionary)) };
-    composition.delete(words, deletion)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_delete_candidate_reading(
-    composition: *mut Composition,
-    dictionary: *const Dictionary,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words) = unsafe { (&mut *composition, words_of(dictionary)) };
-    composition.delete_candidate_reading(words);
-}
-
-/// A cursor beyond the end moves to the end.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_set_cursor(composition: *mut Composition, cursor: usize) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.set_cursor(cursor);
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_move_cursor(
-    composition: *mut Composition,
-    movement: CursorMove,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.move_cursor(movement)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_step_back_to_candidates(composition: *mut Composition) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.step_back_to_candidates();
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ComposedText {
-    text: Utf8Slice,
-    cursor: usize,
-    /// Both empty when the cursor is not between readings.
-    reading_before: Utf8Slice,
-    reading_after: Utf8Slice,
-    is_annotated: bool,
-    annotation: AnnotationFlags,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct ComposedReceiver {
-    receive: unsafe extern "C" fn(context: *mut c_void, composed: ComposedText),
-    context: *mut c_void,
-}
-
-/// `annotator` may be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_text(
-    composition: *const Composition,
-    annotation_enabled: bool,
-    annotator: *const Annotator,
-    receiver: ComposedReceiver,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, annotation) = unsafe {
-        (
-            &*composition,
-            font_annotation(annotation_enabled, annotator),
-        )
-    };
-    let composed = composition.composed(annotation);
-    let (before, after) = composed.between_readings.unwrap_or_default();
-    let text = ComposedText {
-        text: Utf8Slice::new(&composed.text),
-        cursor: composed.cursor,
-        reading_before: Utf8Slice::new(&before),
-        reading_after: Utf8Slice::new(&after),
-        is_annotated: composed.annotation.is_some(),
-        annotation: composed.annotation.unwrap_or_default().into(),
-    };
-    // SAFETY: Only C callers bound by the module contract build receivers.
-    unsafe { (receiver.receive)(receiver.context, text) };
-}
-
-impl From<AnnotationUse> for AnnotationFlags {
-    fn from(used: AnnotationUse) -> Self {
+impl From<FfiKey> for Key {
+    fn from(key: FfiKey) -> Self {
         Self {
-            has_variant_selector: used.variant_selector,
-            has_pua: used.pua,
+            code: key_byte(key.character),
+            name: key.name,
+            shift: key.shift,
+            ctrl: key.ctrl,
+            from_number_pad: key.from_number_pad,
         }
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub enum FfiMarkingStatus {
-    UnavailableWithFontAnnotation,
-    TooShort,
-    TooLong,
-    AlreadyExists,
-    Addable,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct FfiMarking {
-    text: Utf8Slice,
-    cursor: usize,
-    head: Utf8Slice,
-    marked: Utf8Slice,
-    tail: Utf8Slice,
-    /// Joined by `-`, as a user phrase is stored.
-    reading: Utf8Slice,
-    /// Separated by spaces, to be shown.
-    spoken_reading: Utf8Slice,
-    status: FfiMarkingStatus,
-    /// The fewest or most readings, for a marking that is too short or long.
-    reading_limit: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct MarkingReceiver {
-    receive: unsafe extern "C" fn(context: *mut c_void, marking: FfiMarking),
-    context: *mut c_void,
-}
-
-/// `annotator` may be null.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_marking(
-    composition: *const Composition,
-    dictionary: *const Dictionary,
-    begin: usize,
-    annotation_enabled: bool,
-    annotator: *const Annotator,
-    receiver: MarkingReceiver,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words, annotation) = unsafe {
-        (
-            &*composition,
-            words_of(dictionary),
-            font_annotation(annotation_enabled, annotator),
-        )
-    };
-    let marking = composition.marking(words, begin, annotation);
-    let (status, reading_limit) = match marking.status {
-        MarkingStatus::UnavailableWithFontAnnotation => {
-            (FfiMarkingStatus::UnavailableWithFontAnnotation, 0)
-        }
-        MarkingStatus::TooShort { minimum } => (FfiMarkingStatus::TooShort, minimum),
-        MarkingStatus::TooLong { maximum } => (FfiMarkingStatus::TooLong, maximum),
-        MarkingStatus::AlreadyExists => (FfiMarkingStatus::AlreadyExists, 0),
-        MarkingStatus::Addable => (FfiMarkingStatus::Addable, 0),
-    };
-    let reading = join_readings(&marking.readings);
-    let spoken_reading = marking.readings.join(" ");
-    let marking = FfiMarking {
-        text: Utf8Slice::new(&marking.text),
-        cursor: marking.cursor,
-        head: Utf8Slice::new(&marking.head),
-        marked: Utf8Slice::new(&marking.marked),
-        tail: Utf8Slice::new(&marking.tail),
-        reading: Utf8Slice::new(&reading),
-        spoken_reading: Utf8Slice::new(&spoken_reading),
-        status,
-        reading_limit,
-    };
-    // SAFETY: Only C callers bound by the module contract build receivers.
-    unsafe { (receiver.receive)(receiver.context, marking) };
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 #[allow(dead_code, reason = "C++ names the variants")]
-pub enum FfiOutputForm {
+pub enum FfiCtrlEnter {
+    Disabled,
     Readings,
     HtmlRuby,
     HanyuPinyin,
@@ -744,230 +342,327 @@ pub enum FfiOutputForm {
     BrailleAscii,
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_output(
-    composition: *const Composition,
-    form: FfiOutputForm,
-    receiver: TextReceiver,
-) {
-    let form = match form {
-        FfiOutputForm::Readings => OutputForm::Readings,
-        FfiOutputForm::HtmlRuby => OutputForm::HtmlRuby,
-        FfiOutputForm::HanyuPinyin => OutputForm::HanyuPinyin,
-        FfiOutputForm::BrailleUnicode => OutputForm::Braille(Notation::Unicode),
-        FfiOutputForm::BrailleAscii => OutputForm::Braille(Notation::Ascii),
-    };
-    // SAFETY: The caller upholds the module contract.
-    receiver.send(&unsafe { &*composition }.written_as(form));
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_candidates(
-    composition: *const Composition,
-    ordered_by_usage: bool,
-    receiver: CandidateReceiver,
-) {
-    // SAFETY: The caller upholds the module contract.
-    for candidate in unsafe { &*composition }.candidates(ordered_by_usage) {
-        receiver.send(candidate);
+impl From<FfiCtrlEnter> for Option<OutputForm> {
+    fn from(behavior: FfiCtrlEnter) -> Self {
+        Some(match behavior {
+            FfiCtrlEnter::Disabled => return None,
+            FfiCtrlEnter::Readings => OutputForm::Readings,
+            FfiCtrlEnter::HtmlRuby => OutputForm::HtmlRuby,
+            FfiCtrlEnter::HanyuPinyin => OutputForm::HanyuPinyin,
+            FfiCtrlEnter::BrailleUnicode => OutputForm::Braille(Notation::Unicode),
+            FfiCtrlEnter::BrailleAscii => OutputForm::Braille(Notation::Ascii),
+        })
     }
-}
-
-/// The cursor moves past the chosen word, or else to `cursor`.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_choose(
-    composition: *mut Composition,
-    reading: Utf8Slice,
-    value: Utf8Slice,
-    cursor: usize,
-    move_past_word: bool,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, reading, value) =
-        unsafe { (&mut *composition, reading.as_str(), value.as_str()) };
-    let cursor_after = if move_past_word {
-        CursorAfterChoice::WordEnd
-    } else {
-        CursorAfterChoice::At(cursor)
-    };
-    if let Some((reading, value)) = reading.zip(value) {
-        composition.choose(reading, value, cursor_after, Timestamp::now());
-    }
-}
-
-/// Returns false when the count could not be saved.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_record_selection(
-    composition: *mut Composition,
-    reading: Utf8Slice,
-    value: Utf8Slice,
-    raw_value: Utf8Slice,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, reading, value, raw_value) = unsafe {
-        (
-            &mut *composition,
-            reading.as_str().unwrap_or_default(),
-            value.as_str().unwrap_or_default(),
-            raw_value.as_str().unwrap_or_default(),
-        )
-    };
-    composition.record_selection(reading, value, raw_value)
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_cycle_candidate(
-    composition: *mut Composition,
-    backwards: bool,
-    ordered_by_usage: bool,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *composition }.cycle_candidate(backwards, ordered_by_usage, Timestamp::now())
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_has_alternatives_before_cursor(
-    composition: *const Composition,
-    reading: Utf8Slice,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, reading) = unsafe { (&*composition, reading.as_str()) };
-    reading.is_some_and(|reading| composition.has_alternatives_before_cursor(reading))
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub enum FfiPrefixSearch {
-    NoWord,
-    NothingContinues,
-    Found,
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of its own in the settings"
+)]
+pub struct FfiSettings {
+    typing_mode: TypingMode,
+    layout: KeyboardLayout,
+    selects_after_cursor: bool,
+    moves_cursor_after_selection: bool,
+    composes_uppercase_letters: bool,
+    escape_clears_all: bool,
+    shift_enter_offers_phrases: bool,
+    ctrl_enter: FfiCtrlEnter,
+    offers_associated_phrases: bool,
+    half_width_punctuation: bool,
+    repeated_punctuation_cycles: bool,
+    space_chooses_candidates: bool,
+    orders_by_usage: bool,
+    font_annotation: bool,
+    selection_keys: Utf8Slice,
+    page_size: usize,
+    selection_action: SelectionAction,
+    vertical_window: bool,
+}
+
+unsafe fn session_settings(settings: FfiSettings) -> SessionSettings {
+    SessionSettings {
+        typing_mode: settings.typing_mode,
+        layout: settings.layout,
+        selects_after_cursor: settings.selects_after_cursor,
+        moves_cursor_after_selection: settings.moves_cursor_after_selection,
+        composes_uppercase_letters: settings.composes_uppercase_letters,
+        escape_clears_all: settings.escape_clears_all,
+        shift_enter_offers_phrases: settings.shift_enter_offers_phrases,
+        ctrl_enter: settings.ctrl_enter.into(),
+        offers_associated_phrases: settings.offers_associated_phrases,
+        half_width_punctuation: settings.half_width_punctuation,
+        repeated_punctuation_cycles: settings.repeated_punctuation_cycles,
+        space_chooses_candidates: settings.space_chooses_candidates,
+        orders_by_usage: settings.orders_by_usage,
+        font_annotation: settings.font_annotation,
+        // SAFETY: The caller upholds the module contract.
+        selection_keys: unsafe { settings.selection_keys.as_bytes() }.to_vec(),
+        page_size: settings.page_size.max(1),
+        selection_action: settings.selection_action,
+        vertical_window: settings.vertical_window,
+    }
+}
+
+/// Templates in which `%s` and `%d` stand for what is filled in.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiMessages {
+    cursor_between_syllables: Utf8Slice,
+    syllables_required: Utf8Slice,
+    syllables_maximum: Utf8Slice,
+    phrase_already_exists: Utf8Slice,
+    press_enter_to_add: Utf8Slice,
+    marking_unavailable: Utf8Slice,
+    font_annotation: Utf8Slice,
+    font_annotation_advanced: Utf8Slice,
+    boost: Utf8Slice,
+    exclude: Utf8Slice,
+    cancel: Utf8Slice,
+    boost_prompt: Utf8Slice,
+    exclude_prompt: Utf8Slice,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PrefixReceiver {
-    receive: unsafe extern "C" fn(
-        context: *mut c_void,
-        position: usize,
-        reading: Utf8Slice,
-        value: Utf8Slice,
-    ),
+pub enum FfiEffectKind {
+    ClearUi,
+    Redraw,
+    Commit,
+    Beep,
+    AddUserPhrase,
+    ExcludeUserPhrase,
+    LookUp,
+    UsageNotSaved,
+}
+
+/// The fields that a kind does not use are empty.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiEffect {
+    kind: FfiEffectKind,
+    reading: Utf8Slice,
+    /// The committed text or the phrase.
+    text: Utf8Slice,
+    service: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct EffectReceiver {
+    receive: unsafe extern "C" fn(context: *mut c_void, effect: FfiEffect),
     context: *mut c_void,
 }
 
-/// Calls the receiver when a prefix is found.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_prefix_before_cursor(
-    composition: *const Composition,
-    dictionary: *const Dictionary,
-    receiver: PrefixReceiver,
-) -> FfiPrefixSearch {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, dictionary) = unsafe { (&*composition, &*dictionary) };
-    match completions::prefix_before_cursor(composition, dictionary) {
-        PrefixSearch::NoWord => FfiPrefixSearch::NoWord,
-        PrefixSearch::NothingContinues => FfiPrefixSearch::NothingContinues,
-        PrefixSearch::Found {
-            position,
-            reading,
-            value,
-        } => {
-            let (reading, value) = (Utf8Slice::new(&reading), Utf8Slice::new(&value));
+impl EffectReceiver {
+    /// Called only once the session is no longer borrowed.
+    fn send_all(self, effects: &[Effect]) {
+        for effect in effects {
+            let (kind, reading, text, service) = match effect {
+                Effect::ClearUi => (FfiEffectKind::ClearUi, "", "", 0),
+                Effect::Redraw => (FfiEffectKind::Redraw, "", "", 0),
+                Effect::Commit(text) => (FfiEffectKind::Commit, "", &**text, 0),
+                Effect::Beep => (FfiEffectKind::Beep, "", "", 0),
+                Effect::AddUserPhrase { reading, phrase } => {
+                    (FfiEffectKind::AddUserPhrase, &**reading, &**phrase, 0)
+                }
+                Effect::ExcludeUserPhrase { reading, phrase } => {
+                    (FfiEffectKind::ExcludeUserPhrase, &**reading, &**phrase, 0)
+                }
+                Effect::LookUp { service, phrase } => {
+                    (FfiEffectKind::LookUp, "", &**phrase, *service)
+                }
+                Effect::UsageNotSaved => (FfiEffectKind::UsageNotSaved, "", "", 0),
+            };
+            let effect = FfiEffect {
+                kind,
+                reading: Utf8Slice::new(reading),
+                text: Utf8Slice::new(text),
+                service,
+            };
             // SAFETY: Only C callers bound by the module contract build receivers.
-            unsafe { (receiver.receive)(receiver.context, position, reading, value) };
-            FfiPrefixSearch::Found
+            unsafe { (self.receive)(self.context, effect) };
         }
     }
 }
 
-unsafe fn word_of<'a>(reading: Utf8Slice, value: Utf8Slice) -> Word<'a> {
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiView {
+    text: Utf8Slice,
+    cursor: i32,
+    tooltip: Utf8Slice,
+    hint: Utf8Slice,
+    /// Both -1 when nothing is marked.
+    mark_start: i32,
+    mark_end: i32,
+    /// -1 when there are no candidates.
+    highlight: i32,
+    selection_style: SelectionStyle,
+    force_vertical: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ViewReceiver {
+    receive: unsafe extern "C" fn(context: *mut c_void, view: FfiView),
+    context: *mut c_void,
+}
+
+/// `annotator` may be null.
+unsafe fn sources<'a>(dictionary: *const Dictionary, annotator: *const Annotator) -> Sources<'a> {
     // SAFETY: The caller upholds the module contract.
     unsafe {
-        Word {
-            reading: reading.as_str().unwrap_or_default(),
-            value: value.as_str().unwrap_or_default(),
+        Sources {
+            dictionary: &*dictionary,
+            annotator: annotator.as_ref(),
+            now: Timestamp::now(),
         }
     }
 }
 
-/// The associated phrases that begin with the prefix.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_completions(
-    dictionary: *const Dictionary,
-    reading: Utf8Slice,
-    value: Utf8Slice,
-    receiver: CandidateReceiver,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (dictionary, prefix) = unsafe { (&*dictionary, word_of(reading, value)) };
-    receiver.send_completions(&completions::continuing(dictionary, prefix));
-}
-
-/// What follows the prefix in the associated phrases that begin with it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_completion_endings(
-    dictionary: *const Dictionary,
-    reading: Utf8Slice,
-    value: Utf8Slice,
-    receiver: CandidateReceiver,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (dictionary, prefix) = unsafe { (&*dictionary, word_of(reading, value)) };
-    receiver.send_completions(&completions::endings(dictionary, prefix));
+fn ui_position(position: usize) -> i32 {
+    i32::try_from(position).unwrap_or(i32::MAX)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_composition_insert_completion(
-    composition: *mut Composition,
-    dictionary: *const Dictionary,
-    position: usize,
-    prefix_reading: Utf8Slice,
-    prefix_value: Utf8Slice,
-    reading: Utf8Slice,
-    value: Utf8Slice,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (composition, words, prefix, phrase) = unsafe {
-        (
-            &mut *composition,
-            words_of(dictionary),
-            word_of(prefix_reading, prefix_value),
-            word_of(reading, value),
-        )
-    };
-    completions::insert(composition, words, position, prefix, phrase);
+pub extern "C" fn mcb_session_new() -> *mut Session {
+    Box::into_raw(Box::default())
 }
 
-/// `text` receives the new typed text or the committed text, and `candidates`
-/// one call for each candidate of the new text.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_input_mode_press(
-    mode: InputMode,
+pub unsafe extern "C" fn mcb_session_free(session: *mut Session) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(session) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_configure(
+    session: *mut Session,
     dictionary: *const Dictionary,
-    typed: Utf8Slice,
-    shown_candidates: usize,
-    key: c_char,
-    text: TextReceiver,
+    annotator: *const Annotator,
+    settings: FfiSettings,
+    receiver: EffectReceiver,
+) {
+    // SAFETY: The caller upholds the module contract.
+    let effects =
+        unsafe { (*session).configure(sources(dictionary, annotator), session_settings(settings)) };
+    receiver.send_all(&effects);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_set_messages(session: *mut Session, messages: FfiMessages) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe {
+        (*session).set_messages(Messages {
+            cursor_between_syllables: owned_text(messages.cursor_between_syllables),
+            syllables_required: owned_text(messages.syllables_required),
+            syllables_maximum: owned_text(messages.syllables_maximum),
+            phrase_already_exists: owned_text(messages.phrase_already_exists),
+            press_enter_to_add: owned_text(messages.press_enter_to_add),
+            marking_unavailable: owned_text(messages.marking_unavailable),
+            font_annotation: owned_text(messages.font_annotation),
+            font_annotation_advanced: owned_text(messages.font_annotation_advanced),
+            boost: owned_text(messages.boost),
+            exclude: owned_text(messages.exclude),
+            cancel: owned_text(messages.cancel),
+            boost_prompt: owned_text(messages.boost_prompt),
+            exclude_prompt: owned_text(messages.exclude_prompt),
+        });
+    }
+}
+
+/// The names of the dictionaries a phrase can be looked up in.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_set_services(
+    session: *mut Session,
+    names: *const Utf8Slice,
+    count: usize,
+) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe {
+        let names = borrow_array(names, count);
+        (*session).set_services(names.iter().map(|&name| owned_text(name)).collect());
+    }
+}
+
+/// An empty path keeps the usage counts in memory only.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_set_usage_path(session: *mut Session, path: Utf8Slice) {
+    // SAFETY: The caller upholds the module contract.
+    let (session, path) = unsafe { (&mut *session, path.as_str()) };
+    session.set_usage_path(path.filter(|path| !path.is_empty()).map(PathBuf::from));
+}
+
+/// Returns whether the key was consumed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_press(
+    session: *mut Session,
+    dictionary: *const Dictionary,
+    annotator: *const Annotator,
+    key: FfiKey,
+    receiver: EffectReceiver,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let (consumed, effects) =
+        unsafe { (*session).press(sources(dictionary, annotator), key.into()) };
+    receiver.send_all(&effects);
+    consumed
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_select(
+    session: *mut Session,
+    dictionary: *const Dictionary,
+    annotator: *const Annotator,
+    index: usize,
+    receiver: EffectReceiver,
+) {
+    // SAFETY: The caller upholds the module contract.
+    let effects = unsafe { (*session).select(sources(dictionary, annotator), index) };
+    receiver.send_all(&effects);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_reset(
+    session: *mut Session,
+    dictionary: *const Dictionary,
+    annotator: *const Annotator,
+    receiver: EffectReceiver,
+) {
+    // SAFETY: The caller upholds the module contract.
+    let effects = unsafe { (*session).reset(sources(dictionary, annotator)) };
+    receiver.send_all(&effects);
+}
+
+/// `candidates` receives one call for each candidate.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_session_view(
+    session: *const Session,
+    receiver: ViewReceiver,
     candidates: TextReceiver,
-) -> FfiModeOutcome {
+) {
     // SAFETY: The caller upholds the module contract.
-    let (dictionary, typed) = unsafe { (&*dictionary, typed.as_str()) };
-    let typed = typed.unwrap_or_default();
-    match mode.press(typed, shown_candidates, key_byte(key)) {
-        Outcome::NotHandled => FfiModeOutcome::NotHandled,
-        Outcome::Refused => FfiModeOutcome::Refused,
-        Outcome::Changed(changed) => {
-            text.send(&changed);
-            for candidate in mode.candidates(dictionary, &changed, Timestamp::now) {
-                candidates.send(&candidate);
-            }
-            FfiModeOutcome::Changed
-        }
-        Outcome::Committed(committed) => {
-            text.send(&committed);
-            FfiModeOutcome::Committed
-        }
-        Outcome::Failed => FfiModeOutcome::Failed,
-        Outcome::Left => FfiModeOutcome::Left,
+    let view = unsafe { &*session }.view();
+    let (mark_start, mark_end) = view.mark.as_ref().map_or((-1, -1), |mark| {
+        (ui_position(mark.start), ui_position(mark.end))
+    });
+    let shown = FfiView {
+        text: Utf8Slice::new(&view.text),
+        cursor: ui_position(view.cursor),
+        tooltip: Utf8Slice::new(view.tooltip),
+        hint: Utf8Slice::new(view.hint),
+        mark_start,
+        mark_end,
+        highlight: view.highlight.map_or(-1, ui_position),
+        selection_style: view.selection_style,
+        force_vertical: view.force_vertical,
+    };
+    // SAFETY: Only C callers bound by the module contract build receivers.
+    unsafe { (receiver.receive)(receiver.context, shown) };
+    for candidate in view.candidates {
+        candidates.send(candidate);
     }
 }

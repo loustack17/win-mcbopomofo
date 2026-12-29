@@ -4,11 +4,8 @@
 use crate::code_page;
 use crate::dictionary::Dictionary;
 use crate::icu::{Timestamp, Transliterator};
+use crate::key::{BACKSPACE, DELETE, ESCAPE};
 use crate::numbers;
-
-const ESCAPE: u8 = 0x1B;
-const BACKSPACE: u8 = 0x08;
-const DELETE: u8 = 0x7F;
 
 const BIG5_CODE_LENGTH: usize = 4;
 /// Digits and the point are refused once the number is longer than this.
@@ -36,8 +33,6 @@ thread_local! {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[repr(C)]
-#[allow(dead_code, reason = "C++ names the variants")]
 pub enum InputMode {
     Big5,
     Number,

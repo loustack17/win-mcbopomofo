@@ -20,9 +20,9 @@ In other words, this setting is not "whether the space bar selects characters in
 
 ## Space Bar in Normal Input State
 
-Implementation is located in `src/Server/KeyHandler.cpp`.
+Implementation is located in `rust/src/session/typing.rs`.
 
-- If the current state is `NotEmpty`, and:
+- If composed text is shown, and:
     - The user presses `Shift+Space`, or
     - `ChooseCandidateUsingSpace == false`
 - Then the space bar is treated as a literal space character and inserted into the composing buffer.
@@ -34,7 +34,7 @@ still completes an unfinished Bopomofo reading before acting as a separator.
 
 Conversely:
 
-- If the current state is `NotEmpty`
+- If composed text is shown
 - And `ChooseCandidateUsingSpace == true`
 - And reading is empty
 
@@ -126,35 +126,21 @@ callbacks do not toggle modes. Actual delivery in each host requires live testin
 
 ## Space Bar in Candidate Mode
 
-Implementation is located in `HandleCandidateKey()` of `src/Server/InputController.cpp`.
+Implementation is located in `rust/src/session/panel.rs`.
 
-When the current state is a candidate state, such as:
+When a list is shown (candidates, associated phrases, menus, or the input modes
+with candidates):
 
-- `ChoosingCandidate`
-- `SelectingDictionary`
-- `ShowingCharInfo`
-- `AssociatedPhrases`
-- `AssociatedPhrasesPlain`
-- `NumberInput`
-- `SelectingFeature`
-- `SelectingDateMacro`
-- `IcuTransformInput`
-- `CustomMenu`
-
-Pressing the space bar will execute:
-
-- `MoveCandidatePage(true)`
-
-That is, it turns to the next page, rather than directly selecting the current candidate.
+pressing the space bar turns to the next page, rather than directly selecting the current candidate.
 
 ## Comparison with the fcitx5 Version
 
 The fcitx5 version also treats "space bar in normal input state" and "space bar in candidate mode" as logic at different layers:
 
-- In the normal input state, `KeyHandler` decides whether to use the space bar to switch into candidate choosing.
+- In the normal input state, the input session decides whether to use the space bar to switch into candidate choosing.
 - After entering the candidate panel, the candidate list key processing is handled by the candidate mode logic and framework UI.
 
-The previous issue in the Windows version was not missing the `Space -> page down` logic, but that `UI update` was not immediately called after turning the page, so the screen looked as if the page hadn't turned. This issue has been fixed by adding `ui_->Update(...)` in `InputController::HandleCandidateKey()`.
+The previous issue in the Windows version was not missing the `Space -> page down` logic, but that `UI update` was not immediately called after turning the page, so the screen looked as if the page hadn't turned. Every page turn now redraws the window.
 
 ## Note on Setting Name
 

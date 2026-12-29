@@ -6,7 +6,7 @@ This document outlines the string encoding standards for Win-McBopomofo and the 
 
 Win-McBopomofo internally uses **UTF-8** for all core logic, data models, and cross-platform compatible components.
 
-- **Engine and Logic**: All classes in the engine (e.g., `McBopomofoLM`) and the primary server controllers (`InputController`, `KeyHandler`, `LanguageModelLoader`) must use `std::string` containing UTF-8 encoded text.
+- **Engine and Logic**: All classes in the engine (e.g., `McBopomofoLM`) and the primary server controllers (`InputController`, `LanguageModelLoader`) must use `std::string` containing UTF-8 encoded text.
 - **State Payloads**: IPC payloads and state transitions handle strings exclusively in UTF-8.
 - **Data Files**: All runtime data files (language models, phrase lists, configuration files) are stored and read as UTF-8.
 
