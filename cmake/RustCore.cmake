@@ -26,6 +26,7 @@ add_custom_command(
     DEPENDS ${RUST_SOURCES}
         ${RUST_SOURCE_DIR}/Cargo.toml
         ${RUST_SOURCE_DIR}/Cargo.lock
+        ${RUST_SOURCE_DIR}/rust-toolchain.toml
         ${RUST_SOURCE_DIR}/.cargo/config.toml
     COMMENT "Building Rust core for ${RUST_TARGET}"
     VERBATIM

@@ -124,27 +124,29 @@ fn without_line_break(line: &[u8]) -> &[u8] {
 /// having to find where it ends.
 fn lower_bound(sorted_lines: &[u8], prefix: &[u8]) -> usize {
     debug_assert!(prefix.iter().all(|&b| b > b'\r'));
-    let is_break = |&b: &u8| b == b'\n';
     // Both bounds are always the start of a line or the end.
     let (mut low, mut high) = (0, sorted_lines.len());
     while low < high {
         let probe = low + (high - low) / 2;
-        let line_start = sorted_lines[low..probe]
-            .iter()
-            .rposition(is_break)
-            .map_or(low, |found| low + found + 1);
-        if &sorted_lines[line_start..sorted_lines.len().min(line_start + prefix.len())] < prefix {
-            // `skip_until` uses the standard library's fast byte search.
-            let mut unread = &sorted_lines[probe..];
-            low = probe
-                + unread
-                    .skip_until(b'\n')
-                    .expect("reading a slice cannot fail");
+        let line_start = low + last_line_start(&sorted_lines[low..probe]);
+        let line_end_limit = sorted_lines.len().min(line_start + prefix.len());
+        if &sorted_lines[line_start..line_end_limit] < prefix {
+            low = probe + first_line_length(&sorted_lines[probe..]);
         } else {
             high = line_start;
         }
     }
     low
+}
+
+fn last_line_start(text: &[u8]) -> usize {
+    let last_break = text.iter().rposition(|&b| b == b'\n');
+    last_break.map_or(0, |position| position + 1)
+}
+
+fn first_line_length(mut text: &[u8]) -> usize {
+    // `skip_until` uses the standard library's fast byte search.
+    text.skip_until(b'\n').expect("reading a slice cannot fail")
 }
 
 #[cfg(test)]

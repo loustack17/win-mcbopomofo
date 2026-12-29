@@ -3,10 +3,6 @@
 
 #include <gtest/gtest.h>
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -130,8 +126,7 @@ TEST_F(UserPhraseFilesTest, LoadedFilesCanBeReplacedAndTruncated) {
                       << error.message();
 
   std::ofstream truncated(std::filesystem::u8path(excluded), std::ios::trunc);
-  const DWORD lastError = ::GetLastError();
-  EXPECT_TRUE(truncated.is_open()) << "GetLastError " << lastError;
+  EXPECT_TRUE(truncated.is_open());
 }
 #endif
 

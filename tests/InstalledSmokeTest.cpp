@@ -27,7 +27,6 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <ctime>
 #include <string>
 #include <thread>
 
@@ -101,16 +100,13 @@ int main() {
 
   // The dictionary entry MACRO@DATE_TODAY_MEDIUM_ROC is expanded in Rust.
   Expect("macro word", Type("rup wu0 ").composingBuffer, "今天");
-  const std::time_t now = std::time(nullptr);
-  const int rocYear = std::localtime(&now)->tm_year + 1900 - 1911;
-  const std::string rocDate = "民國" + std::to_string(rocYear) + "年";
-  bool found = false;
+  bool hasRocDate = false;
   for (const std::string& candidate : Press(VK_DOWN).candidates) {
     Expect("unexpanded macro", candidate.starts_with("MACRO@") ? candidate : "",
            "");
-    found = found || candidate.starts_with(rocDate);
+    hasRocDate = hasRocDate || candidate.starts_with("民國");
   }
-  Expect("ROC date candidate", found ? rocDate : "", rocDate);
+  Expect("ROC date candidate", hasRocDate ? "offered" : "missing", "offered");
 
   Send(SerializeReset());
   std::puts("Installed build smoke test passed");

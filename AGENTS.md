@@ -39,17 +39,7 @@
 
 - Use `master` as this fork's development and release trunk. Preserve `main` as the upstream reference.
 - Work on a new branch and merge into `rust` or `master` only through a pull request, after both automated reviewers have finished and their valid findings are resolved. Do not push to these branches directly.
-- This repository has fewer than 10 stars, so trigger CodeRabbit by hand with a pull request comment once the branch is ready, not after every push: one review per hour is included. List a path filter for each changed language that has review instructions in the CodeRabbit settings (`**/*.rs`, `**/*.go`, `**/*.py`, `**/*.tf`); `inheritance: true` keeps the Global instructions.
-
-  ````markdown
-  @coderabbitai full review --with-config
-  ```yaml
-  inheritance: true
-  reviews:
-    path_filters:
-      - "**/*.rs"
-  ```
-  ````
+- The automated reviewers are Codex and cubic. If cubic does not start by itself, comment `@cubic-dev-ai review` on the pull request.
 - Use `rust` as the long-lived branch for the Rust migration. Merge `master` into it regularly, but never merge it into `master` or publish a GitHub release from it without the maintainer's explicit decision. Distribute its builds only as Actions artifacts versioned `2.0.0-alpha.N`.
 - Use `.github/workflows/fork-ci.yml` for fork CI and releases; keep the legacy `build.yml` workflow disabled in GitHub.
 - Use the full semantic version alone for release titles, without localized suffixes. Indicate testing stages with beta or rc. Publish GitHub releases as latest, non-prerelease entries so the repository sidebar displays the version.

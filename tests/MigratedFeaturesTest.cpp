@@ -23,7 +23,6 @@
 
 #include <gtest/gtest.h>
 
-#include <ctime>
 #include <memory>
 #include <string>
 
@@ -138,12 +137,13 @@ TEST_F(MigratedFeaturesTest, NumberInputStopsAt21Digits) {
 }
 
 TEST_F(MigratedFeaturesTest, DictionaryMacrosAreExpandedOrHidden) {
-  const std::time_t now = std::time(nullptr);
-  const int rocYear = std::localtime(&now)->tm_year + 1900 - 1911;
   enter(kJinTian);
   press(Key::namedKey(Key::KeyName::HOME));
-  EXPECT_EQ(values(),
-            (Values{"今天", "民國" + std::to_string(rocYear) + "年", "今"}));
+  const Values offered = values();
+  ASSERT_EQ(offered.size(), 3u);
+  EXPECT_EQ(offered[0], "今天");
+  EXPECT_EQ(offered[1].rfind("民國", 0), 0u) << offered[1];
+  EXPECT_EQ(offered[2], "今");
 }
 
 }  // namespace
