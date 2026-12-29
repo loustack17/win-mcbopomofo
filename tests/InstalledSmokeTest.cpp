@@ -27,8 +27,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "Ipc.h"
 #include "NamedPipe.h"
@@ -83,6 +85,12 @@ void Expect(const char* what, const std::string& actual,
   }
 }
 
+std::string CurrentRocYear() {
+  const std::time_t now = std::time(nullptr);
+  const int year = std::localtime(&now)->tm_year + 1900;
+  return "民國" + std::to_string(year - 1911) + "年";
+}
+
 }  // namespace
 
 int main() {
@@ -100,11 +108,16 @@ int main() {
 
   // The dictionary entry MACRO@DATE_TODAY_MEDIUM_ROC is expanded in Rust.
   Expect("macro word", Type("rup wu0 ").composingBuffer, "今天");
+  // The year may change while the candidates are produced.
+  const std::string yearBefore = CurrentRocYear();
+  const std::vector<std::string> candidates = Press(VK_DOWN).candidates;
+  const std::string yearAfter = CurrentRocYear();
   bool hasRocDate = false;
-  for (const std::string& candidate : Press(VK_DOWN).candidates) {
+  for (const std::string& candidate : candidates) {
     Expect("unexpanded macro", candidate.starts_with("MACRO@") ? candidate : "",
            "");
-    hasRocDate = hasRocDate || candidate.starts_with("民國");
+    hasRocDate = hasRocDate || candidate.starts_with(yearBefore) ||
+                 candidate.starts_with(yearAfter);
   }
   Expect("ROC date candidate", hasRocDate ? "offered" : "missing", "offered");
 

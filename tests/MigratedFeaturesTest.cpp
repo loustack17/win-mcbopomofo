@@ -23,6 +23,7 @@
 
 #include <gtest/gtest.h>
 
+#include <ctime>
 #include <memory>
 #include <string>
 
@@ -49,6 +50,12 @@ _punctuation_< ， 0.0
 
 constexpr char kNiHao[] = "su3cl3";
 constexpr char kJinTian[] = "rup wu0 ";
+
+std::string CurrentRocYear() {
+  const std::time_t now = std::time(nullptr);
+  const int year = std::localtime(&now)->tm_year + 1900;
+  return "民國" + std::to_string(year - 1911) + "年";
+}
 
 class MigratedFeaturesTest : public KeyHandlerTest {
  protected:
@@ -139,10 +146,14 @@ TEST_F(MigratedFeaturesTest, NumberInputStopsAt21Digits) {
 TEST_F(MigratedFeaturesTest, DictionaryMacrosAreExpandedOrHidden) {
   enter(kJinTian);
   press(Key::namedKey(Key::KeyName::HOME));
+  // The year may change while the candidates are produced.
+  const std::string yearBefore = CurrentRocYear();
   const Values offered = values();
+  const std::string yearAfter = CurrentRocYear();
   ASSERT_EQ(offered.size(), 3u);
   EXPECT_EQ(offered[0], "今天");
-  EXPECT_EQ(offered[1].rfind("民國", 0), 0u) << offered[1];
+  EXPECT_TRUE(offered[1] == yearBefore || offered[1] == yearAfter)
+      << offered[1];
   EXPECT_EQ(offered[2], "今");
 }
 
