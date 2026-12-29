@@ -87,6 +87,10 @@ impl Timestamp {
         // SAFETY: The function has no preconditions.
         Self(unsafe { sys::ucal_getNow() })
     }
+
+    pub fn seconds(self) -> f64 {
+        self.0 / 1000.0
+    }
 }
 
 /// Keeps tests independent of the host's time zone.

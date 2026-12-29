@@ -321,4 +321,77 @@ s-s 丙 -4
         assert_eq!(unigrams(&dictionary, " "), [unigram(" ", 0.0, "")]);
         assert!(!dictionary.has_unigrams("77", now));
     }
+
+    /// A prefix, its readings, how many phrases begin with it, and the best.
+    type Ranking<'a> = (&'a str, &'a [&'a str], usize, &'a [(&'a str, &'a str)]);
+
+    #[test]
+    fn associated_phrases_need_their_file() {
+        assert_eq!(Dictionary::default().associated_phrases("", &[]), []);
+
+        let mut dictionary = Dictionary::default();
+        let text = "# format org.openvanilla.mcbopomofo.sorted\n\
+名-ㄇㄧㄥˊ-下-ㄒㄧㄚˋ -5.7106\n\
+名-ㄇㄧㄥˊ-不-ㄅㄨˊ-見-ㄐㄧㄢˋ-經-ㄐㄧㄥ-傳-ㄓㄨㄢˋ -5.9904\n";
+        dictionary.load(
+            DictionaryFile::AssociatedPhrases,
+            TextSource::Memory(text.as_bytes()),
+        );
+        let phrases = dictionary.associated_phrases("名", &["ㄇㄧㄥˊ"]);
+        assert_eq!(phrases[0].value, "名下");
+        assert_eq!(phrases[0].readings, ["ㄇㄧㄥˊ", "ㄒㄧㄚˋ"]);
+        assert_eq!(dictionary.associated_phrases("銘", &["ㄇㄧㄥˊ"]), []);
+    }
+
+    #[test]
+    fn associated_phrases_of_the_data_are_ranked_by_score() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../data/associated-phrases-v2.txt"
+        );
+        let mut dictionary = Dictionary::default();
+        dictionary.load(
+            DictionaryFile::AssociatedPhrases,
+            TextSource::File(path.as_ref()),
+        );
+        let cases: [Ranking; 3] = [
+            (
+                "麻",
+                &[],
+                60,
+                &[
+                    ("麻煩", "ㄇㄚˊ-ㄈㄢˊ"),
+                    ("麻省理工學院", "ㄇㄚˊ-ㄕㄥˇ-ㄌㄧˇ-ㄍㄨㄥ-ㄒㄩㄝˊ-ㄩㄢˋ"),
+                    ("麻省理工", "ㄇㄚˊ-ㄕㄥˇ-ㄌㄧˇ-ㄍㄨㄥ"),
+                ],
+            ),
+            (
+                "中",
+                &["ㄓㄨㄥˋ"],
+                29,
+                &[
+                    ("中毒", "ㄓㄨㄥˋ-ㄉㄨˊ"),
+                    ("中風", "ㄓㄨㄥˋ-ㄈㄥ"),
+                    ("中規中矩", "ㄓㄨㄥˋ-ㄍㄨㄟ-ㄓㄨㄥˋ-ㄐㄩˇ"),
+                ],
+            ),
+            (
+                "中國",
+                &["ㄓㄨㄥ", "ㄍㄨㄛˊ"],
+                6,
+                &[
+                    ("中國大陸", "ㄓㄨㄥ-ㄍㄨㄛˊ-ㄉㄚˋ-ㄌㄨˋ"),
+                    ("中國人", "ㄓㄨㄥ-ㄍㄨㄛˊ-ㄖㄣˊ"),
+                ],
+            ),
+        ];
+        for (prefix, readings, count, first) in cases {
+            let phrases = dictionary.associated_phrases(prefix, readings);
+            assert_eq!(phrases.len(), count, "{prefix}");
+            for (phrase, (value, reading)) in phrases.iter().zip(first) {
+                assert_eq!(phrase.value, *value, "{prefix}");
+                assert_eq!(phrase.readings.join("-"), *reading, "{prefix}");
+            }
+        }
+    }
 }

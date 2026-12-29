@@ -532,3 +532,50 @@ fn edits_in_a_long_grid_keep_every_span_of_up_to_eight_readings() {
     assert!(grid.delete_before_cursor(echo));
     assert_complete(&grid);
 }
+
+#[test]
+fn readings_are_joined_by_a_separator() {
+    assert_eq!(join_readings(&[] as &[&str]), "");
+    assert_eq!(join_readings(&["A"]), "A");
+    assert_eq!(join_readings(&["A", "B"]), "A-B");
+}
+
+#[test]
+fn joined_readings_are_split_at_each_separator_outside_a_symbol_name() {
+    let cases: &[(&str, &[&str])] = &[
+        ("", &[]),
+        ("A", &["A"]),
+        ("A-B", &["A", "B"]),
+        ("A-B-C", &["A", "B", "C"]),
+        // Malformed, but still defined.
+        ("A-B-", &["A", "B", ""]),
+        ("A- B -", &["A", " B ", ""]),
+        ("A -B- ", &["A ", "B", " "]),
+        ("A-B ", &["A", "B "]),
+        ("A-B--", &["A", "B", "", ""]),
+        ("-", &["", ""]),
+        // A separator after `_` is the name of a symbol.
+        ("_foo_-", &["_foo_-"]),
+        ("foo_-", &["foo_-"]),
+        ("_foo_--_bar_-", &["_foo_-", "_bar_-"]),
+        ("_foo_-_bar_-", &["_foo_-_bar_-"]),
+        ("_foo_--", &["_foo_-", ""]),
+        ("-_foo_-", &["", "_foo_-"]),
+        ("A-_foo_--B", &["A", "_foo_-", "B"]),
+        ("A-_foo_---B", &["A", "_foo_-", "", "B"]),
+        ("_--_foo_-", &["_-", "_foo_-"]),
+        // A symbol name may end in `__`.
+        ("foo__-", &["foo__", ""]),
+        ("_foo__-_bar_-", &["_foo__", "_bar_-"]),
+        ("A-_foo__-B", &["A", "_foo__", "B"]),
+        ("A-_foo__--B", &["A", "_foo__", "", "B"]),
+        ("_foo_--_foo__-B", &["_foo_-", "_foo__", "B"]),
+        ("_foo__-_foo_--B", &["_foo__", "_foo_-", "B"]),
+        ("__-_foo_-", &["__", "_foo_-"]),
+        ("__--_foo_-", &["__", "", "_foo_-"]),
+        ("_foo_-_foo_--B", &["_foo_-_foo_-", "B"]),
+    ];
+    for (joined, readings) in cases {
+        assert_eq!(split_readings(joined), *readings, "{joined}");
+    }
+}

@@ -4,7 +4,9 @@
 
 use std::collections::HashMap;
 
-use crate::dictionary::Unigram;
+use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
+use crate::phrase_table::TextSource;
+use crate::syllable::Slot;
 
 /// From libtabe (<https://sourceforge.net/projects/libtabe/>), last updated in
 /// 2002. The project was initiated by Pai-Hsiang Hsiao in 1999, and its
@@ -95,6 +97,37 @@ pub fn unigram(value: &str, score: f64) -> Unigram {
         score,
         raw_value: String::new(),
     }
+}
+
+/// The data, followed by `more`, as the dictionary stores it: sorted, with the
+/// syllables of a reading joined by `-`.
+pub fn sample_dictionary(more: &str) -> Dictionary {
+    let mut rows: Vec<String> = SAMPLE_DATA
+        .lines()
+        .chain(more.lines())
+        .filter_map(|line| line.split_once(' '))
+        .map(|(reading, word)| format!("{} {word}\n", separated(reading)))
+        .collect();
+    rows.sort_by(|a, b| a.split(' ').next().cmp(&b.split(' ').next()));
+    let mut dictionary = Dictionary::default();
+    let text = rows.concat();
+    dictionary.load(DictionaryFile::Model, TextSource::Memory(text.as_bytes()));
+    dictionary
+}
+
+/// A symbol that cannot follow the one before it starts a new syllable.
+fn separated(reading: &str) -> String {
+    let mut separated = String::new();
+    let mut previous = None;
+    for symbol in reading.chars() {
+        let slot = Slot::of(symbol);
+        if slot.is_some() && previous.is_some() && slot <= previous {
+            separated.push('-');
+        }
+        separated.push(symbol);
+        previous = slot;
+    }
+    separated
 }
 
 /// The readings of the data join syllables without a separator.

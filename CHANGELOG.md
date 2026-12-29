@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.9
+
+Test build from the `rust` branch.
+
+- Move composing, candidate selection and ordering, Tab cycling, associated phrases, marking, and the Ctrl+Enter output formats to Rust with unchanged typing results.
+- Font annotation shows the plain characters when its data files are missing. The composed text used to disappear.
+
 ## 2.0.0-alpha.8
 
 Test build from the `rust` branch.

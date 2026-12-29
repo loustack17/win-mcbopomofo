@@ -28,7 +28,6 @@
 #include <filesystem>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace McBopomofo {
 
@@ -58,21 +57,8 @@ class VariantAnnotator {
   [[nodiscard]] Result annotateSingleCharacter(
       const std::string& value, const std::string& reading) const;
 
-  struct CombinedResult {
-    std::string annotatedString;
-
-    // Where each annotation starts in annotatedString, in bytes, then its end.
-    std::vector<size_t> accumulatedStringLength;
-
-    bool hasVariantSelectors = false;
-
-    bool hasPUACodePoints = false;
-  };
-
-  // The character and reading counts must match.
-  [[nodiscard]] CombinedResult annotate(
-      const std::vector<std::string>& values,
-      const std::vector<std::string>& readings) const;
+  // For the Rust functions that annotate composed text.
+  [[nodiscard]] const void* handle() const { return annotator_.get(); }
 
  private:
   struct Deleter {

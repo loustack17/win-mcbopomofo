@@ -30,8 +30,6 @@
 #include <string>
 #include <vector>
 
-#include "AssociatedPhrasesV2.h"
-
 namespace McBopomofo {
 
 // The primary dictionary combined with the user's phrases, exclusions and
@@ -70,10 +68,6 @@ class McBopomofoLM {
 
   // The Rust dictionary, for the Rust functions that look words up.
   [[nodiscard]] const void* dictionary() const { return dictionary_.get(); }
-
-  std::vector<AssociatedPhrasesV2::Phrase> findAssociatedPhrasesV2(
-      const std::string& prefixValue,
-      const std::vector<std::string>& prefixReadings) const;
 
   void setPhraseReplacementEnabled(bool enabled);
   bool phraseReplacementEnabled() const;

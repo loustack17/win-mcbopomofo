@@ -61,12 +61,6 @@ TEST(VariantAnnotatorTest, EmptyState) {
   EXPECT_TRUE(result.annotatedString.empty());
   EXPECT_FALSE(result.hasPUACodePoints);
   EXPECT_FALSE(result.hasVariantSelectors);
-
-  VariantAnnotator::CombinedResult combinedResult =
-      annotator.annotate({"個"}, {"ㄍㄜˋ"});
-  EXPECT_TRUE(combinedResult.annotatedString.empty());
-  EXPECT_FALSE(combinedResult.hasPUACodePoints);
-  EXPECT_FALSE(combinedResult.hasVariantSelectors);
 }
 
 TEST(VariantAnnotatorTest, SingleCharacterAnnotationWithTheDefaultCharacter) {
@@ -114,71 +108,6 @@ TEST(VariantAnnotatorTest, SingleCharacterAnnotationWithUnknownCharacter) {
       annotator->annotateSingleCharacter("人", "ㄖㄣˊ");
   EXPECT_EQ(result.annotatedString, reinterpret_cast<const char*>(u8"人"));
   EXPECT_FALSE(result.hasVariantSelectors);
-  EXPECT_FALSE(result.hasPUACodePoints);
-}
-
-TEST(VariantAnnotatorTest, AnnotateCharacters) {
-  auto annotator = CreateLoadedAnnotator();
-  VariantAnnotator::CombinedResult result = annotator->annotate(
-      {"個", "人", "一", "個", "人", "一", "個"},
-      {"ㄍㄜˋ", "ㄖㄣˊ", "ㄧˊ", "ㄍㄜ˙", "ㄖㄣˊ", "ㄧ", "ㄍㄚˋ"});
-  EXPECT_EQ(result.annotatedString,
-            reinterpret_cast<const char*>(
-                u8"個人一\U000E01E1個\U000E01E1人一個\U000E01E0\uF145"));
-  EXPECT_TRUE(result.hasVariantSelectors);
-  EXPECT_TRUE(result.hasPUACodePoints);
-  EXPECT_EQ(result.accumulatedStringLength.size(), 8);
-  EXPECT_EQ(result.accumulatedStringLength[0], 0);
-  EXPECT_EQ(result.accumulatedStringLength[1],
-            strlen(reinterpret_cast<const char*>(u8"個")));
-  EXPECT_EQ(result.accumulatedStringLength[3],
-            strlen(reinterpret_cast<const char*>(u8"個人一\U000E01E1")));
-  EXPECT_EQ(result.accumulatedStringLength[6],
-            strlen(reinterpret_cast<const char*>(
-                u8"個人一\U000E01E1個\U000E01E1人一")));
-  EXPECT_EQ(result.accumulatedStringLength[7], result.annotatedString.size());
-}
-
-TEST(VariantAnnotatorTest, AnnotateCharactersWithMismatchedArguments) {
-#ifdef NDEBUG
-  GTEST_SKIP();
-#endif
-  auto annotator = CreateLoadedAnnotator();
-  EXPECT_DEATH(
-      (static_cast<void>(annotator->annotate(
-          {"個", "人", "一", "個", "人", "一", "個"}, {"ㄍㄜˋ", "ㄖㄣˊ"}))),
-      "values.+readings");
-}
-
-TEST(VariantAnnotatorTest, AnnotateCharactersWithAllDefaults) {
-  auto annotator = CreateLoadedAnnotator();
-  VariantAnnotator::CombinedResult result = annotator->annotate(
-      {"個", "人", "一", "個", "人", "一", "個"},
-      {"ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍㄜˋ"});
-  EXPECT_EQ(result.annotatedString, "個人一個人一個");
-  EXPECT_FALSE(result.hasVariantSelectors);
-  EXPECT_FALSE(result.hasPUACodePoints);
-}
-
-TEST(VariantAnnotatorTest, AnnotateCharactersWithVariant0AndPUA) {
-  auto annotator = CreateLoadedAnnotator();
-  VariantAnnotator::CombinedResult result = annotator->annotate(
-      {"個", "人", "一", "個", "人", "一", "個"},
-      {"ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍㄚˋ"});
-  EXPECT_EQ(result.annotatedString,
-            reinterpret_cast<const char*>(u8"個人一個人一個\U000E01E0\uF145"));
-  EXPECT_TRUE(result.hasVariantSelectors);
-  EXPECT_TRUE(result.hasPUACodePoints);
-}
-
-TEST(VariantAnnotatorTest, AnnotateCharactersWithVariant0ButNoPUA) {
-  auto annotator = CreateLoadedAnnotator();
-  VariantAnnotator::CombinedResult result = annotator->annotate(
-      {"個", "人", "一", "個", "人", "一", "個"},
-      {"ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍ"});
-  EXPECT_EQ(result.annotatedString,
-            reinterpret_cast<const char*>(u8"個人一個人一個\U000E01E0"));
-  EXPECT_TRUE(result.hasVariantSelectors);
   EXPECT_FALSE(result.hasPUACodePoints);
 }
 
