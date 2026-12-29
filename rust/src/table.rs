@@ -221,6 +221,8 @@ mod tests {
         fs::write(&path, "a 1\n").unwrap();
         let without_header = Table::open(Source::File(&path)).unwrap();
         assert_eq!(without_header.rows("a").count(), 0);
+        // Windows does not let a mapped file be overwritten.
+        drop(without_header);
         fs::write(&path, "").unwrap();
         assert!(Table::open(Source::File(&path)).is_err());
         fs::remove_file(&path).unwrap();
