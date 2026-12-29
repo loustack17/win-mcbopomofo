@@ -23,7 +23,6 @@ Integration and Windows regression tests are located in the root `tests/` direct
 Currently existing tests include:
 
 - `tests/BugReproTest.cpp` - Reproduces specific bugs and regressions.
-- `tests/InputMacroTest.cpp` - Tests input macros and text expansion.
 - `tests/IpcTest.cpp` - Tests IPC serialization and deserialization payloads.
 - `tests/PipeTest.cpp` - Validates named pipe connection and robust transfer logic.
 - `tests/test_candidate_window.cpp` - Tests the UI candidate window logic.

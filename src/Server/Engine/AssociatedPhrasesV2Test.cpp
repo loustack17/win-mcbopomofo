@@ -26,7 +26,7 @@
 #include <utility>
 #include <vector>
 
-#include "AssociatedPhrasesV2.h"
+#include "McBopomofoLM.h"
 #include "gtest/gtest.h"
 
 namespace McBopomofo {
@@ -51,91 +51,61 @@ constexpr char kSample[] = R"(
 文-ㄨㄣˊ-書-ㄕㄨ-處-ㄔㄨˋ-理-ㄌㄧˇ -5.7488
 )";
 
-TEST(AssociatedPhrasesV2Test, IdempotentClose) {
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-
-  AssociatedPhrasesV2 phrases;
-  EXPECT_TRUE(phrases.open(std::move(db)));
-  phrases.close();
-
-  // Safe to do so.
-  phrases.close();
-}
-
 TEST(AssociatedPhrasesV2Test, UnopenedInstanceReturnsNothing) {
-  AssociatedPhrasesV2 phrases;
-  EXPECT_TRUE(phrases.findPhrases("", {}).empty());
+  McBopomofoLM phrases;
+  EXPECT_TRUE(phrases.findAssociatedPhrasesV2("", {}).empty());
 }
 
 TEST(AssociatedPhrasesV2Test, ReturnsSortedResults) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
 
   std::vector<AssociatedPhrasesV2::Phrase> results =
-      phrases.findPhrases("一", {});
+      phrases.findAssociatedPhrasesV2("一", {});
   EXPECT_EQ(results[0].value, "一個");
   EXPECT_EQ(results[0].readings, (std::vector<std::string>{"ㄧ", "ㄍㄜ˙"}));
 }
 
 TEST(AssociatedPhrasesV2Test, ReturnsSortedResultsWithReadings) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
 
   std::vector<AssociatedPhrasesV2::Phrase> results =
-      phrases.findPhrases("一", {"ㄧ"});
+      phrases.findAssociatedPhrasesV2("一", {"ㄧ"});
   EXPECT_EQ(results[0].value, "一個");
 
-  results = phrases.findPhrases("一個", {"ㄧ", "ㄍㄜ˙"});
+  results = phrases.findAssociatedPhrasesV2("一個", {"ㄧ", "ㄍㄜ˙"});
   EXPECT_EQ(results[0].value, "一個人");
 }
 
 TEST(AssociatedPhrasesV2Test, ResultsOnlyBeginWithTheSamePrefix) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
 
   std::vector<AssociatedPhrasesV2::Phrase> results =
-      phrases.findPhrases("一", {"ㄧ"});
+      phrases.findAssociatedPhrasesV2("一", {"ㄧ"});
   for (const auto& phrase : results) {
     EXPECT_TRUE(phrase.value.find("不-") == std::string::npos);
   }
 }
 
 TEST(AssociatedPhrasesV2Test, ReturnsNothingWithEmptyPrefix) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
-  EXPECT_TRUE(phrases.findPhrases("", {}).empty());
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
+  EXPECT_TRUE(phrases.findAssociatedPhrasesV2("", {}).empty());
 }
 
 TEST(AssociatedPhrasesV2Test, ReturnsNothingIfPrefixNotFound) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
-  EXPECT_TRUE(phrases.findPhrases("二", {}).empty());
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
+  EXPECT_TRUE(phrases.findAssociatedPhrasesV2("二", {}).empty());
 }
 
 TEST(AssociatedPhrasesV2Test, ReturnsNothingWithMismatchingValueReadingCount) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
-  EXPECT_TRUE(phrases.findPhrases("一個", {"ㄍㄜ˙"}).empty());
-  EXPECT_TRUE(phrases.findPhrases("個", {"ㄧ", "ㄍㄜ˙"}).empty());
-}
-
-TEST(AssociatedPhrasesV2Test, ReturnsNothingAfterClosing) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
-  EXPECT_FALSE(phrases.findPhrases("一", {}).empty());
-
-  phrases.close();
-  EXPECT_TRUE(phrases.findPhrases("一", {}).empty());
-
-  phrases.close();
-  EXPECT_TRUE(phrases.findPhrases("一", {}).empty());
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
+  EXPECT_TRUE(phrases.findAssociatedPhrasesV2("一個", {"ㄍㄜ˙"}).empty());
+  EXPECT_TRUE(phrases.findAssociatedPhrasesV2("個", {"ㄧ", "ㄍㄜ˙"}).empty());
 }
 
 TEST(AssociatedPhrasesV2Test, CombineReadings) {
@@ -220,12 +190,11 @@ TEST(AssociatedPhrasesV2Test, SplitReadings) {
 }
 
 TEST(AssociatedPhrasesV2Test, ReturnsDeduplicatedResults) {
-  AssociatedPhrasesV2 phrases;
-  auto db = std::make_unique<ParselessPhraseDB>(kSample, sizeof(kSample));
-  EXPECT_TRUE(phrases.open(std::move(db)));
+  McBopomofoLM phrases;
+  phrases.loadAssociatedPhrasesV2(kSample, sizeof(kSample));
 
   std::vector<AssociatedPhrasesV2::Phrase> results =
-      phrases.findPhrases("文", {});
+      phrases.findAssociatedPhrasesV2("文", {});
   EXPECT_EQ(results.size(), 1);
   EXPECT_EQ(results[0].value, "文書處理");
   EXPECT_EQ(results[0].readings,

@@ -10,6 +10,9 @@ description = "Rust components of Win-McBopomofo"
 [lib]
 crate-type = ["staticlib"]
 
+[dependencies]
+memmap2 = { version = "0.9", default-features = false }
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"

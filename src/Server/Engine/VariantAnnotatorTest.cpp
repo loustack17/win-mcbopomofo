@@ -46,10 +46,8 @@ static std::unique_ptr<VariantAnnotator> CreateLoadedAnnotator() {
   auto annotator = std::make_unique<VariantAnnotator>();
   const char* variantsData = reinterpret_cast<const char*>(kTestVariantsData);
   const char* puaData = reinterpret_cast<const char*>(kTestPUAData);
-  annotator->loadVariantsMap(ParselessPhraseDB::CreateValidatedDB(
-      variantsData, strlen(variantsData)));
-  annotator->loadPUAMap(
-      ParselessPhraseDB::CreateValidatedDB(puaData, strlen(puaData)));
+  annotator->loadVariantsMap(variantsData, strlen(variantsData));
+  annotator->loadPUAMap(puaData, strlen(puaData));
   EXPECT_TRUE(annotator->loaded());
   return annotator;
 }

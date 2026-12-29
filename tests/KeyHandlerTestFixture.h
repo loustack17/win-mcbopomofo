@@ -34,7 +34,6 @@
 #include "KeyHandler.h"
 #include "LanguageModelLoader.h"
 #include "McBopomofoLM.h"
-#include "ParselessPhraseDB.h"
 
 namespace McBopomofo {
 
@@ -70,12 +69,11 @@ class TestUserPhraseAdder : public UserPhraseAdder {
 // Drives a KeyHandler with the standard layout and an in-memory dictionary.
 class KeyHandlerTest : public ::testing::Test {
  protected:
-  // The dictionary is read in place, so `model` must outlive the handler.
   template <size_t N>
   static std::unique_ptr<KeyHandler> makeKeyHandler(
       const char (&model)[N],
       std::shared_ptr<McBopomofoLM> lm = std::make_shared<McBopomofoLM>()) {
-    lm->loadLanguageModel(std::make_unique<ParselessPhraseDB>(model, N));
+    lm->loadLanguageModel(model, N);
     return std::make_unique<KeyHandler>(
         std::move(lm), nullptr, std::make_shared<TestUserPhraseAdder>(),
         std::make_unique<TestLocalizedStrings>());

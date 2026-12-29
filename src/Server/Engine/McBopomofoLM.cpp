@@ -23,344 +23,160 @@
 
 #include "McBopomofoLM.h"
 
-#include <algorithm>
-#include <limits>
-#include <memory>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
-#include "gramambular2/reading_grid.h"
+#include "RustCore.h"
 
 namespace McBopomofo {
 
-static constexpr std::string_view kMacroPrefix = "MACRO@";
-static constexpr double kMacroScore = -8.0;
+using Converter = std::function<std::string(const std::string&)>;
+using Unigrams = std::vector<Formosa::Gramambular2::LanguageModel::Unigram>;
 
-static bool IsLiteralReading(const std::string& key) {
-  return key == " " ||
-         (key.size() == 1 && key[0] >= '0' && key[0] <= '9');
+static std::string ToString(McbUtf8Slice text) {
+  return {text.data, text.length};
+}
+
+static void Convert(void* context, McbUtf8Slice text, McbTextReceiver output) {
+  const std::string input = ToString(text);
+  const auto& converter = *static_cast<const Converter*>(context);
+  std::string result = input;
+  if (converter) {
+    // An exception must not reach Rust; the text then stays unconverted.
+    try {
+      result = converter(input);
+    } catch (...) {
+    }
+  }
+  output.receive(output.context, ToSlice(result));
+}
+
+static void LoadFile(void* dictionary, McbDictionaryData data,
+                     const char* path) {
+  const std::string text = path ? path : "";
+  mcb_dictionary_load_file(dictionary, data, ToSlice(text));
+}
+
+void McBopomofoLM::Deleter::operator()(void* dictionary) const {
+  mcb_dictionary_free(dictionary);
+}
+
+McBopomofoLM::McBopomofoLM() : dictionary_(mcb_dictionary_new()) {
+  mcb_dictionary_set_converter(dictionary_.get(),
+                               {&Convert, &externalConverter_});
 }
 
 void McBopomofoLM::loadLanguageModel(const char* languageModelDataPath) {
   if (languageModelDataPath) {
-    languageModel_.close();
-    languageModel_.open(languageModelDataPath);
+    LoadFile(dictionary_.get(), kMcbModel, languageModelDataPath);
   }
-}
-
-bool McBopomofoLM::isDataModelLoaded() const {
-  return languageModel_.isLoaded();
 }
 
 void McBopomofoLM::loadAssociatedPhrasesV2(const char* associatedPhrasesPath) {
   if (associatedPhrasesPath) {
-    associatedPhrasesV2_.close();
-    associatedPhrasesV2_.open(associatedPhrasesPath);
+    LoadFile(dictionary_.get(), kMcbAssociatedPhrases, associatedPhrasesPath);
   }
+}
+
+bool McBopomofoLM::isDataModelLoaded() const {
+  return mcb_dictionary_is_model_loaded(dictionary_.get());
 }
 
 void McBopomofoLM::loadUserPhrases(const char* userPhrasesDataPath,
                                    const char* excludedPhrasesDataPath) {
-  userPhrases_.close();
-  excludedPhrases_.close();
-
-  if (userPhrasesDataPath) {
-    userPhrasesDataPath_ = userPhrasesDataPath;
-    userPhrases_.open(userPhrasesDataPath);
-  } else {
-    userPhrasesDataPath_.reset();
-  }
-
-  if (excludedPhrasesDataPath) {
-    excludedPhrasesDataPath_ = excludedPhrasesDataPath;
-    excludedPhrases_.open(excludedPhrasesDataPath);
-  } else {
-    excludedPhrasesDataPath_.reset();
-  }
-}
-
-bool McBopomofoLM::isAssociatedPhrasesV2Loaded() const {
-  return associatedPhrasesV2_.isLoaded();
+  LoadFile(dictionary_.get(), kMcbUserPhrases, userPhrasesDataPath);
+  LoadFile(dictionary_.get(), kMcbExcludedPhrases, excludedPhrasesDataPath);
 }
 
 void McBopomofoLM::loadPhraseReplacementMap(const char* phraseReplacementPath) {
-  phraseReplacement_.close();
-
-  if (phraseReplacementPath) {
-    phraseReplacementPath_ = phraseReplacementPath;
-    phraseReplacement_.open(phraseReplacementPath);
-  } else {
-    phraseReplacementPath_.reset();
-  }
+  LoadFile(dictionary_.get(), kMcbReplacements, phraseReplacementPath);
 }
 
-static McBopomofoLM::IssueType TranslateIssue(
-    ByteBlockBackedDictionary::Issue::Type t) {
-  switch (t) {
-    case ByteBlockBackedDictionary::Issue::Type::MISSING_SECOND_COLUMN:
-      return McBopomofoLM::IssueType::MISSING_SECOND_COLUMN;
-    case ByteBlockBackedDictionary::Issue::Type::NULL_CHARACTER_IN_TEXT:
-      return McBopomofoLM::IssueType::NULL_CHARACTER_IN_TEXT;
-    default:
-      // should not happen
-      return McBopomofoLM::IssueType::NO_ISSUE;
-  }
-}
-
-std::vector<McBopomofoLM::UserFileIssue> McBopomofoLM::getUserFileIssues()
-    const {
-  std::vector<McBopomofoLM::UserFileIssue> issues;
-
-  if (userPhrasesDataPath_.has_value()) {
-    for (const auto& issue : userPhrases_.getParsingIssues()) {
-      issues.emplace_back(McBopomofoLM::UserFileType::USER_PHRASES,
-                          userPhrasesDataPath_.value(),
-                          TranslateIssue(issue.type), issue.lineNumber);
-    }
-  }
-
-  if (excludedPhrasesDataPath_.has_value()) {
-    for (const auto& issue : excludedPhrases_.getParsingIssues()) {
-      issues.emplace_back(McBopomofoLM::UserFileType::EXCLUDED_PHRASES,
-                          excludedPhrasesDataPath_.value(),
-                          TranslateIssue(issue.type), issue.lineNumber);
-    }
-  }
-
-  if (phraseReplacementPath_.has_value()) {
-    for (const auto& issue : phraseReplacement_.getParsingIssues()) {
-      issues.emplace_back(McBopomofoLM::UserFileType::PHRASE_REPLACEMENT_MAP,
-                          phraseReplacementPath_.value(),
-                          TranslateIssue(issue.type), issue.lineNumber);
-    }
-  }
-
-  return issues;
-}
-
-std::vector<Formosa::Gramambular2::LanguageModel::Unigram>
-McBopomofoLM::getUnigrams(const std::string& key) {
-  if (IsLiteralReading(key)) {
-    return {Formosa::Gramambular2::LanguageModel::Unigram(key, 0)};
-  }
-
-  std::vector<Formosa::Gramambular2::LanguageModel::Unigram> allUnigrams;
-  std::vector<Formosa::Gramambular2::LanguageModel::Unigram> userUnigrams;
-
-  std::unordered_set<std::string> excludedValues;
-  std::unordered_set<std::string> insertedValues;
-
-  if (excludedPhrases_.hasUnigrams(key)) {
-    std::vector<Formosa::Gramambular2::LanguageModel::Unigram>
-        excludedUnigrams = excludedPhrases_.getUnigrams(key);
-    std::transform(excludedUnigrams.begin(), excludedUnigrams.end(),
-                   std::inserter(excludedValues, excludedValues.end()),
-                   [](const Formosa::Gramambular2::LanguageModel::Unigram& u) {
-                     return u.value();
-                   });
-  }
-
-  if (userPhrases_.hasUnigrams(key)) {
-    std::vector<Formosa::Gramambular2::LanguageModel::Unigram> rawUserUnigrams =
-        userPhrases_.getUnigrams(key);
-    userUnigrams = filterAndTransformUnigrams(rawUserUnigrams, excludedValues,
-                                              insertedValues);
-  }
-
-  if (languageModel_.hasUnigrams(key)) {
-    std::vector<Formosa::Gramambular2::LanguageModel::Unigram>
-        rawGlobalUnigrams = languageModel_.getUnigrams(key);
-    allUnigrams = filterAndTransformUnigrams(rawGlobalUnigrams, excludedValues,
-                                             insertedValues);
-  }
-
-  // This relies on the fact that we always use the default separator.
-  bool isKeyMultiSyllable =
-      key.find(Formosa::Gramambular2::ReadingGrid::kDefaultSeparator) !=
-      std::string::npos;
-
-  // If key is multi-syllabic (for example, ㄉㄨㄥˋ-ㄈㄢˋ), we just
-  // insert all collected userUnigrams on top of the unigrams fetched from
-  // the database. If key is mono-syllabic (for example, ㄉㄨㄥˋ), then
-  // we'll have to rewrite the collected userUnigrams.
-  //
-  // This is because, by default, user unigrams have a score of 0, which
-  // guarantees that grid walks will choose them. This is problematic,
-  // however, when a single-syllabic user phrase is competing with other
-  // multisyllabic phrases that start with the same syllable. For example,
-  // if a user has 丼 for ㄉㄨㄥˋ, and because that unigram has a score
-  // of 0, no other phrases in the database that start with ㄉㄨㄥˋ would
-  // be able to compete with it. Without the rewrite, ㄉㄨㄥˋ-ㄗㄨㄛˋ
-  // would always result in "丼" + "作" instead of "動作" because the
-  // node for "丼" would dominate the walk.
-  if (isKeyMultiSyllable || allUnigrams.empty()) {
-    allUnigrams.insert(allUnigrams.begin(), userUnigrams.begin(),
-                       userUnigrams.end());
-  } else if (!userUnigrams.empty()) {
-    // Find the highest score from the existing allUnigrams.
-    double topScore = std::numeric_limits<double>::lowest();
-    for (const auto& unigram : allUnigrams) {
-      topScore = std::max(topScore, unigram.score());
-    }
-
-    // Boost by a very small number. This is the score for user phrases.
-    constexpr double epsilon = 0.000000001;
-    double boostedScore = topScore + epsilon;
-
-    std::vector<Formosa::Gramambular2::LanguageModel::Unigram>
-        rewrittenUserUnigrams;
-    for (const auto& unigram : userUnigrams) {
-      rewrittenUserUnigrams.emplace_back(unigram.value(), boostedScore);
-    }
-    allUnigrams.insert(allUnigrams.begin(), rewrittenUserUnigrams.begin(),
-                       rewrittenUserUnigrams.end());
-  }
-
-  return allUnigrams;
+Unigrams McBopomofoLM::getUnigrams(const std::string& key) {
+  Unigrams unigrams;
+  mcb_dictionary_unigrams(dictionary_.get(), ToSlice(key),
+                          {[](void* context, McbUtf8Slice value, double score,
+                              McbUtf8Slice rawValue) {
+                             static_cast<Unigrams*>(context)->emplace_back(
+                                 ToString(value), score, ToString(rawValue));
+                           },
+                           &unigrams});
+  return unigrams;
 }
 
 bool McBopomofoLM::hasUnigrams(const std::string& key) {
-  if (IsLiteralReading(key)) {
-    return true;
-  }
-
-  if (!excludedPhrases_.hasUnigrams(key)) {
-    return userPhrases_.hasUnigrams(key) || languageModel_.hasUnigrams(key);
-  }
-
-  return !getUnigrams(key).empty();
-}
-
-std::string McBopomofoLM::getReading(const std::string& value) const {
-  std::vector<ParselessLM::FoundReading> foundReadings =
-      languageModel_.getReadings(value);
-  double topScore = std::numeric_limits<double>::lowest();
-  std::string topValue;
-  for (const auto& foundReading : foundReadings) {
-    if (foundReading.score > topScore) {
-      topValue = foundReading.reading;
-      topScore = foundReading.score;
-    }
-  }
-  return topValue;
+  return mcb_dictionary_has_unigrams(dictionary_.get(), ToSlice(key));
 }
 
 std::vector<AssociatedPhrasesV2::Phrase> McBopomofoLM::findAssociatedPhrasesV2(
     const std::string& prefixValue,
     const std::vector<std::string>& prefixReadings) const {
-  return associatedPhrasesV2_.findPhrases(prefixValue, prefixReadings);
+  std::vector<McbUtf8Slice> readings;
+  readings.reserve(prefixReadings.size());
+  for (const auto& reading : prefixReadings) {
+    readings.push_back(ToSlice(reading));
+  }
+
+  std::vector<AssociatedPhrasesV2::Phrase> phrases;
+  mcb_dictionary_associated_phrases(
+      dictionary_.get(), ToSlice(prefixValue), readings.data(), readings.size(),
+      {[](void* context, McbUtf8Slice value, const McbUtf8Slice* slices,
+          size_t count) {
+         std::vector<std::string> phraseReadings;
+         phraseReadings.reserve(count);
+         for (size_t i = 0; i < count; ++i) {
+           phraseReadings.push_back(ToString(slices[i]));
+         }
+         static_cast<std::vector<AssociatedPhrasesV2::Phrase>*>(context)
+             ->emplace_back(ToString(value), std::move(phraseReadings));
+       },
+       &phrases});
+  return phrases;
 }
 
 void McBopomofoLM::setPhraseReplacementEnabled(bool enabled) {
-  phraseReplacementEnabled_ = enabled;
+  mcb_dictionary_set_replacement_enabled(dictionary_.get(), enabled);
 }
 
 bool McBopomofoLM::phraseReplacementEnabled() const {
-  return phraseReplacementEnabled_;
+  return mcb_dictionary_is_replacement_enabled(dictionary_.get());
 }
 
 void McBopomofoLM::setExternalConverterEnabled(bool enabled) {
-  externalConverterEnabled_ = enabled;
+  mcb_dictionary_set_converter_enabled(dictionary_.get(), enabled);
 }
 
-bool McBopomofoLM::externalConverterEnabled() const {
-  return externalConverterEnabled_;
-}
-
-void McBopomofoLM::setExternalConverter(
-    std::function<std::string(const std::string&)> externalConverter) {
+void McBopomofoLM::setExternalConverter(Converter externalConverter) {
   externalConverter_ = std::move(externalConverter);
 }
 
-void McBopomofoLM::setMacroConverter(
-    std::function<std::string(const std::string&)> macroConverter) {
-  macroConverter_ = std::move(macroConverter);
-}
-
 std::string McBopomofoLM::convertMacro(const std::string& input) const {
-  if (macroConverter_ != nullptr) {
-    return macroConverter_(input);
-  }
-  return input;
+  std::string expansion;
+  return mcb_expand_macro(ToSlice(input), AppendTo(expansion)) ? expansion
+                                                               : input;
 }
 
-std::vector<Formosa::Gramambular2::LanguageModel::Unigram>
-McBopomofoLM::filterAndTransformUnigrams(
-    const std::vector<Formosa::Gramambular2::LanguageModel::Unigram>& unigrams,
-    const std::unordered_set<std::string>& excludedValues,
-    std::unordered_set<std::string>& insertedValues) const {
-  std::vector<Formosa::Gramambular2::LanguageModel::Unigram> results;
-
-  for (auto&& unigram : unigrams) {
-    // excludedValues filters out the unigrams with the original value.
-    // insertedValues filters out the ones with the converted value
-    const std::string& rawValue = unigram.value();
-    if (excludedValues.find(rawValue) != excludedValues.end()) {
-      continue;
-    }
-
-    std::string value = rawValue;
-    if (phraseReplacementEnabled_) {
-      std::string replacement = phraseReplacement_.valueForKey(value);
-      if (!replacement.empty()) {
-        if (value != replacement) {
-          value = replacement;
-        }
-      }
-    }
-    if (macroConverter_ != nullptr) {
-      std::string replacement = macroConverter_(value);
-      if (value != replacement) {
-        value = replacement;
-      }
-    }
-
-    // Check if the string is an unsupported macro
-    if (unigram.score() == kMacroScore && value.size() > kMacroPrefix.size() &&
-        value.compare(0, kMacroPrefix.size(), kMacroPrefix) == 0) {
-      continue;
-    }
-
-    if (externalConverterEnabled_ && externalConverter_ != nullptr) {
-      std::string replacement = externalConverter_(value);
-      if (value != replacement) {
-        value = replacement;
-      }
-    }
-    if (insertedValues.find(value) == insertedValues.end()) {
-      results.emplace_back(value, unigram.score(), rawValue);
-      insertedValues.insert(value);
-    }
-  }
-  return results;
+void McBopomofoLM::loadLanguageModel(const char* data, size_t length) {
+  mcb_dictionary_load_data(dictionary_.get(), kMcbModel, {data, length});
 }
 
-void McBopomofoLM::loadLanguageModel(std::unique_ptr<ParselessPhraseDB> db) {
-  languageModel_.close();
-  languageModel_.open(std::move(db));
-}
-
-void McBopomofoLM::loadAssociatedPhrasesV2(
-    std::unique_ptr<ParselessPhraseDB> db) {
-  associatedPhrasesV2_.close();
-  associatedPhrasesV2_.open(std::move(db));
+void McBopomofoLM::loadAssociatedPhrasesV2(const char* data, size_t length) {
+  mcb_dictionary_load_data(dictionary_.get(), kMcbAssociatedPhrases,
+                           {data, length});
 }
 
 void McBopomofoLM::loadUserPhrases(const char* data, size_t length) {
-  userPhrases_.close();
-  userPhrases_.load(data, length);
+  mcb_dictionary_load_data(dictionary_.get(), kMcbUserPhrases, {data, length});
 }
 
 void McBopomofoLM::loadExcludedPhrases(const char* data, size_t length) {
-  excludedPhrases_.close();
-  excludedPhrases_.load(data, length);
+  mcb_dictionary_load_data(dictionary_.get(), kMcbExcludedPhrases,
+                           {data, length});
 }
 
 void McBopomofoLM::loadPhraseReplacementMap(const char* data, size_t length) {
-  phraseReplacement_.close();
-  phraseReplacement_.load(data, length);
+  mcb_dictionary_load_data(dictionary_.get(), kMcbReplacements, {data, length});
 }
 
 }  // namespace McBopomofo

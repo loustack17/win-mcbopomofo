@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.0.0-alpha.4
+
+Test build from the `rust` branch.
+
+- Move the dictionary layer (phrase lookup, user phrases, exclusions, replacements, associated phrases, and Bopomofo annotation) to Rust with unchanged results.
+- User phrase, exclusion, and replacement files can be edited and saved while the input method is running.
+- A phrase replacement of a single ASCII character is no longer ignored when spaces or tabs follow it.
+- Annotated characters no longer carry a stray carriage return.
+- Fix Bopomofo annotation when the installation path has characters outside the system code page.
+
 ## 2.0.0-alpha.3
 
 Test build from the `rust` branch.

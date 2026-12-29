@@ -25,101 +25,57 @@
 
 #include <cassert>
 
-static constexpr char kDelimiterChar = ' ';
-static constexpr char kSeparatorChar = '-';
-static constexpr const char* kUnannotatedReading = "na";
+#include "RustCore.h"
 
 namespace McBopomofo {
 
-static std::string GetSecondColumn(std::string_view row) {
-  auto it = row.cbegin();
-  while (it != row.cend()) {
-    if (*it == kDelimiterChar) {
-      ++it;
-      break;
-    }
-    ++it;
-  }
-  return {it, row.cend()};
+// std::filesystem::path::string() is in the ANSI code page on Windows, while
+// Rust expects UTF-8.
+static bool LoadFile(void* annotator, McbAnnotationDatabase database,
+                     const std::filesystem::path& path) {
+  const auto utf8 = path.u8string();
+  return mcb_annotator_load_file(
+      annotator, database,
+      {reinterpret_cast<const char*>(utf8.data()), utf8.size()});
 }
 
+void VariantAnnotator::Deleter::operator()(void* annotator) const {
+  mcb_annotator_free(annotator);
+}
+
+VariantAnnotator::VariantAnnotator() : annotator_(mcb_annotator_new()) {}
+
 bool VariantAnnotator::loadPUAFile(const std::filesystem::path& bpmfvsPUAPath) {
-  MemoryMappedFile file;
-  if (!file.open(bpmfvsPUAPath.string().c_str())) {
-    return false;
-  }
-
-  auto db = ParselessPhraseDB::CreateValidatedDB(file.data(), file.length());
-  if (!db) {
-    file.close();
-    return false;
-  }
-
-  puaMap_ = std::move(db);
-  bpmfvsPUAFile_ = std::move(file);
-  return true;
+  return LoadFile(annotator_.get(), kMcbPuaDatabase, bpmfvsPUAPath);
 }
 
 bool VariantAnnotator::loadVariantsFile(
     const std::filesystem::path& bpmfvsVariantsPath) {
-  MemoryMappedFile file;
-  if (!file.open(bpmfvsVariantsPath.string().c_str())) {
-    return false;
-  }
-
-  auto db = ParselessPhraseDB::CreateValidatedDB(file.data(), file.length());
-  if (!db) {
-    file.close();
-    return false;
-  }
-
-  variantsMap_ = std::move(db);
-  bpmfvsVariantsFile_ = std::move(file);
-  return true;
+  return LoadFile(annotator_.get(), kMcbVariantsDatabase, bpmfvsVariantsPath);
 }
 
-void VariantAnnotator::loadPUAMap(std::unique_ptr<ParselessPhraseDB> puaMap) {
-  bpmfvsPUAFile_.close();
-  puaMap_ = std::move(puaMap);
+void VariantAnnotator::loadPUAMap(const char* data, size_t length) {
+  mcb_annotator_load_data(annotator_.get(), kMcbPuaDatabase, {data, length});
 }
 
-void VariantAnnotator::loadVariantsMap(
-    std::unique_ptr<ParselessPhraseDB> variantsMap) {
-  bpmfvsVariantsFile_.close();
-  variantsMap_ = std::move(variantsMap);
+void VariantAnnotator::loadVariantsMap(const char* data, size_t length) {
+  mcb_annotator_load_data(annotator_.get(), kMcbVariantsDatabase,
+                          {data, length});
 }
 
 bool VariantAnnotator::loaded() const {
-  return variantsMap_ != nullptr && puaMap_ != nullptr;
+  return mcb_annotator_is_loaded(annotator_.get());
 }
 
 VariantAnnotator::Result VariantAnnotator::annotateSingleCharacter(
     const std::string& value, const std::string& reading) const {
-  if (!loaded()) {
-    return {};
-  }
-
-  std::string variant = findDefaultOrAnnotatedVariant(value, reading);
-  if (!variant.empty()) {
-    // If variant != value, a variant selector must have been used.
-    bool selectorUsed = variant != value;
-    return Result{variant, selectorUsed, false};
-  }
-
-  // Now try the fallback.
-  variant = findUnannotatedVariant(value);
-  if (variant.empty() || variant == reading) {
-    return Result{value, false, false};
-  }
-
-  std::string puaBlock = findCombinedPUABopomofoReading(reading);
-  if (!puaBlock.empty()) {
-    // The string is the value + Variant 0 selector + the Bopomofo block in PUA.
-    return Result{variant + puaBlock, true, true};
-  }
-
-  // Only the unannotated Variant 0 is found.
-  return Result{variant, true, false};
+  Result result;
+  const McbAnnotationFlags flags =
+      mcb_annotator_annotate(annotator_.get(), ToSlice(value), ToSlice(reading),
+                             AppendTo(result.annotatedString));
+  result.hasVariantSelectors = flags.hasVariantSelector;
+  result.hasPUACodePoints = flags.hasPua;
+  return result;
 }
 
 VariantAnnotator::CombinedResult VariantAnnotator::annotate(
@@ -143,46 +99,6 @@ VariantAnnotator::CombinedResult VariantAnnotator::annotate(
         combinedResult.annotatedString.length());
   }
   return combinedResult;
-}
-
-std::string VariantAnnotator::findCombinedPUABopomofoReading(
-    const std::string& reading) const {
-  if (puaMap_ == nullptr) {
-    return {};
-  }
-
-  std::string key = reading + kDelimiterChar;
-  std::vector<std::string_view> readings = puaMap_->findRows(key);
-  if (readings.empty()) {
-    return {};
-  }
-  return GetSecondColumn(readings[0]);
-}
-
-std::string VariantAnnotator::findDefaultOrAnnotatedVariant(
-    const std::string& value, const std::string& reading) const {
-  if (variantsMap_ == nullptr) {
-    return {};
-  }
-
-  std::string key = value + kSeparatorChar + reading + kDelimiterChar;
-  std::vector<std::string_view> variants = variantsMap_->findRows(key);
-  if (variants.empty()) {
-    return {};
-  }
-  return GetSecondColumn(variants[0]);
-}
-
-std::string VariantAnnotator::findUnannotatedVariant(
-    const std::string& value) const {
-  return findDefaultOrAnnotatedVariant(value, kUnannotatedReading);
-}
-
-void VariantAnnotator::closeMemoryMapFiles() {
-  puaMap_ = nullptr;
-  variantsMap_ = nullptr;
-  bpmfvsPUAFile_.close();
-  bpmfvsVariantsFile_.close();
 }
 
 }  // namespace McBopomofo

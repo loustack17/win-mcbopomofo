@@ -6,7 +6,6 @@
 #include "KeyHandler.h"
 #include "LanguageModelLoader.h"
 #include "McBopomofoLM.h"
-#include "ParselessPhraseDB.h"
 #include "UIInterface.h"
 #include "WindowsKeyBridge.h"
 
@@ -315,8 +314,7 @@ TEST_F(BugReproTest, PunctuationWithoutAssociatedPhrasesDoesNotTriggerError) {
 _punctuation_, ， -1.0
 )";
 
-  lm->loadLanguageModel(std::make_unique<ParselessPhraseDB>(
-      kPunctuationOnlyLm, sizeof(kPunctuationOnlyLm)));
+  lm->loadLanguageModel(kPunctuationOnlyLm, sizeof(kPunctuationOnlyLm));
   keyHandler->setAssociatedPhrasesEnabled(true);
 
   InputStates::Empty state;
@@ -347,8 +345,7 @@ _punctuation_< ， -1.0
 ㄋㄧ 你 -1.0
 ㄋㄧˇ 你 -1.0
 )";
-    lm->loadLanguageModel(
-        std::make_unique<ParselessPhraseDB>(model, sizeof(model)));
+    lm->loadLanguageModel(model, sizeof(model));
     controller->setChooseCandidateUsingSpace(false);
   }
 
@@ -476,8 +473,7 @@ class ShiftLetterTest : public DirectPunctuationTest {
       }
       return data + "_punctuation_! ！ -1.0\nㄋㄧ 你 -1.0\nㄋㄧˇ 你 -1.0\n";
     }();
-    lm->loadLanguageModel(
-        std::make_unique<ParselessPhraseDB>(model.data(), model.size()));
+    lm->loadLanguageModel(model.data(), model.size());
   }
 
   Key shiftedLetter(char letter) {
@@ -612,8 +608,7 @@ _numpad_1 １ 10.0
 ㄋㄧˇ 你 -1.0
 ㄋㄧˇ-1 changed 10.0
 )";
-  lm->loadLanguageModel(
-      std::make_unique<ParselessPhraseDB>(model, sizeof(model)));
+  lm->loadLanguageModel(model, sizeof(model));
   for (char digit : literalDigits()) {
     SCOPED_TRACE(digit);
     ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());

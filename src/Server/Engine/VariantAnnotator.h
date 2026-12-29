@@ -24,17 +24,19 @@
 #ifndef SRC_ENGINE_VARIANTANNOTATOR_H_
 #define SRC_ENGINE_VARIANTANNOTATOR_H_
 
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <string>
-
-#include "MemoryMappedFile.h"
-#include "ParselessPhraseDB.h"
+#include <vector>
 
 namespace McBopomofo {
 
+// The lookups are done in Rust (rust/src/annotation.rs).
 class VariantAnnotator {
  public:
+  VariantAnnotator();
+
   // Loads the compiled bpmfvs PUA code point db.
   [[nodiscard]] bool loadPUAFile(const std::filesystem::path& bpmfvsPUAPath);
 
@@ -43,8 +45,9 @@ class VariantAnnotator {
       const std::filesystem::path& bpmfvsVariantsPath);
 
   // Utility functions to allow loading in-memory data for testing purposes.
-  void loadPUAMap(std::unique_ptr<ParselessPhraseDB> puaMap);
-  void loadVariantsMap(std::unique_ptr<ParselessPhraseDB> variantsMap);
+  // The data is copied.
+  void loadPUAMap(const char* data, size_t length);
+  void loadVariantsMap(const char* data, size_t length);
 
   // Whether both databases are loaded and the instance is ready to use.
   [[nodiscard]] bool loaded() const;
@@ -87,23 +90,11 @@ class VariantAnnotator {
       const std::vector<std::string>& values,
       const std::vector<std::string>& readings) const;
 
- protected:
-  [[nodiscard]] std::string findCombinedPUABopomofoReading(
-      const std::string& reading) const;
-
-  [[nodiscard]] std::string findDefaultOrAnnotatedVariant(
-      const std::string& value, const std::string& reading) const;
-
-  [[nodiscard]] std::string findUnannotatedVariant(
-      const std::string& value) const;
-
-  void closeMemoryMapFiles();
-
-  std::unique_ptr<ParselessPhraseDB> variantsMap_;
-  std::unique_ptr<ParselessPhraseDB> puaMap_;
-
-  MemoryMappedFile bpmfvsVariantsFile_;
-  MemoryMappedFile bpmfvsPUAFile_;
+ private:
+  struct Deleter {
+    void operator()(void* annotator) const;
+  };
+  std::unique_ptr<void, Deleter> annotator_;
 };
 
 }  // namespace McBopomofo

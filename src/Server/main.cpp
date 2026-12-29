@@ -41,7 +41,6 @@
 #include "CandidateWindow.h"
 #include "CandidateWindowColors.h"
 #include "InputController.h"
-#include "InputMacro.h"
 #include "KeyHandler.h"
 #include "LanguageModelLoader.h"
 #include "Log.h"

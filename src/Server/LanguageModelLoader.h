@@ -28,7 +28,6 @@
 #include <string>
 #include <string_view>
 
-#include "InputMacro.h"
 #include "InputMode.h"
 #include "McBopomofoLM.h"
 #include "TimestampedPath.h"
@@ -78,8 +77,6 @@ class LanguageModelLoader : public UserPhraseAdder {
     return excludedPhrasesPath_.path().string();
   }
 
-  std::vector<McBopomofoLM::UserFileIssue> getUserFileIssues() const;
-
  private:
   void populateUserDataFilesIfNeeded();
   bool checkIfPhraseExists(const std::filesystem::path& path,
@@ -101,7 +98,6 @@ class LanguageModelLoader : public UserPhraseAdder {
   TimestampedPath userPhrasesPath_;
   TimestampedPath excludedPhrasesPath_;
   TimestampedPath phrasesReplacementPath_;
-  InputMacroController inputMacroController_;
 
  public:
   class LocalizedStrings {

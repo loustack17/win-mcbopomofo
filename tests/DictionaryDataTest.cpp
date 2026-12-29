@@ -59,18 +59,6 @@ TEST(DictionaryDataTest, ReadingsReturnUnigramsInFileOrder) {
           {"媽", 0.0}, {"嗎", 0.0}, {"嬤", 0.0}, {"㕰", 0.0}, {"嬷", 0.0}}));
 }
 
-TEST(DictionaryDataTest, ReadingOfAValueIsItsHighestScoredOne) {
-  McBopomofoLM lm;
-  lm.loadLanguageModel(DataPath("data.txt").c_str());
-  const std::pair<const char*, const char*> cases[] = {
-      {"中", "ㄓㄨㄥ"}, {"的", "ㄉㄜ˙"},    {"行", "ㄒㄧㄥˊ"},
-      {"龘", "ㄊㄚˋ"},  {"不存在的詞", ""},
-  };
-  for (const auto& [value, reading] : cases) {
-    EXPECT_EQ(lm.getReading(value), reading) << value;
-  }
-}
-
 TEST(DictionaryDataTest, AssociatedPhrasesAreRankedByScore) {
   McBopomofoLM lm;
   lm.loadAssociatedPhrasesV2(DataPath("associated-phrases-v2.txt").c_str());

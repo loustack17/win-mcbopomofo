@@ -5,7 +5,8 @@ use std::ffi::CStr;
 
 use crate::icu::{Calendar, CalendarKind, DateFormat, Field, Style, Timestamp, ZoneName};
 
-const PREFIX: &str = "MACRO@";
+/// Starts the dictionary values that are macros.
+pub const PREFIX: &str = "MACRO@";
 const WEEKDAY: &str = "EEEE";
 
 /// The locale decides both the calendar and the language.

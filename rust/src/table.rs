@@ -1,0 +1,229 @@
+//! Read-only phrase files whose rows are sorted by their keys. A file is mapped
+//! and searched in place, so that it is only paged in where it is read.
+
+use std::borrow::Cow;
+use std::fs::{self, File};
+use std::io::{self, BufRead};
+use std::ops::Deref;
+use std::path::Path;
+
+use memmap2::Mmap;
+
+const HEADER: &[u8] = b"# format org.openvanilla.mcbopomofo.sorted";
+
+/// Where the text of a dictionary comes from.
+#[derive(Clone, Copy, Debug)]
+pub enum Source<'a> {
+    File(&'a Path),
+    /// Text that is already in memory. One trailing NUL, as after a C string
+    /// literal, is allowed.
+    Memory(&'a [u8]),
+}
+
+impl<'a> Source<'a> {
+    /// Reads a file that the user may change while its content is in use.
+    pub fn read(self) -> io::Result<Cow<'a, [u8]>> {
+        match self {
+            Self::File(path) => fs::read(path).map(Cow::Owned),
+            Self::Memory(data) => Ok(Cow::Borrowed(data)),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Content {
+    Mapped(Mmap),
+    Owned(Vec<u8>),
+}
+
+impl Content {
+    /// Fails if the file cannot be read or is empty.
+    fn map(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        if file.metadata()?.len() == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        // SAFETY: Only installed dictionaries are mapped. They are not modified
+        // while the input method runs; upgrades replace the files.
+        unsafe { Mmap::map(&file) }.map(Self::Mapped)
+    }
+}
+
+impl Deref for Content {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Mapped(map) => map,
+            Self::Owned(data) => data,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Table {
+    content: Content,
+    /// Where the rows begin.
+    start: usize,
+    has_header: bool,
+}
+
+impl Table {
+    /// A file without the header has no rows. Text in memory may omit it.
+    pub fn open(source: Source) -> io::Result<Self> {
+        let content = match source {
+            Source::File(path) => Content::map(path)?,
+            Source::Memory(data) => {
+                Content::Owned(data.strip_suffix(b"\0").unwrap_or(data).to_vec())
+            }
+        };
+        let has_header = content.starts_with(HEADER);
+        let start = if has_header {
+            let after = &content[HEADER.len()..];
+            let breaks = after.iter().take_while(|&&b| b == b'\r' || b == b'\n');
+            HEADER.len() + breaks.count()
+        } else if matches!(source, Source::File(_)) {
+            content.len()
+        } else {
+            0
+        };
+        Ok(Self {
+            content,
+            start,
+            has_header,
+        })
+    }
+
+    pub fn has_header(&self) -> bool {
+        self.has_header
+    }
+
+    /// The rows starting with `prefix`, without their line breaks.
+    pub fn rows<P: AsRef<[u8]>>(&self, prefix: P) -> impl Iterator<Item = &[u8]> {
+        let rows = &self.content[self.start..];
+        rows[first_not_before(rows, prefix.as_ref())..]
+            .split_inclusive(|&b| b == b'\n')
+            .map(without_line_break)
+            .take_while(move |row| row.starts_with(prefix.as_ref()))
+    }
+}
+
+fn without_line_break(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
+/// Returns the start of the first line that does not sort before `prefix`.
+///
+/// Every byte of `prefix` must sort after the line break bytes, as printable
+/// text does. A line shorter than the prefix then compares as smaller without
+/// having to find where it ends.
+fn first_not_before(rows: &[u8], prefix: &[u8]) -> usize {
+    debug_assert!(prefix.iter().all(|&b| b > b'\r'));
+    let is_break = |&b: &u8| b == b'\n';
+    // Both are always the start of a line or the end.
+    let (mut low, mut high) = (0, rows.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let start = rows[low..middle]
+            .iter()
+            .rposition(is_break)
+            .map_or(low, |found| low + found + 1);
+        if &rows[start..rows.len().min(start + prefix.len())] < prefix {
+            // `skip_until` is the standard library's fast byte search.
+            let mut rest = &rows[middle..];
+            low = middle + rest.skip_until(b'\n').expect("reading a slice cannot fail");
+        } else {
+            high = start;
+        }
+    }
+    low
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn table(text: &str) -> Table {
+        Table::open(Source::Memory(text.as_bytes())).unwrap()
+    }
+
+    fn rows<'a>(table: &'a Table, prefix: &str) -> Vec<&'a str> {
+        table
+            .rows(prefix)
+            .map(|row| std::str::from_utf8(row).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn finds_the_rows_with_a_prefix() {
+        let table = table("a 1\na 2\na 3\nb 42\nb 1\nb 2\nc 7\nd 1");
+        for (prefix, expected) in [
+            ("a", &["a 1", "a 2", "a 3"][..]),
+            ("a ", &["a 1", "a 2", "a 3"]),
+            ("a 1", &["a 1"]),
+            ("b", &["b 42", "b 1", "b 2"]),
+            ("c", &["c 7"]),
+            ("d", &["d 1"]),
+            ("d 1", &["d 1"]),
+            ("d 2", &[]),
+            ("e", &[]),
+            ("A", &[]),
+        ] {
+            assert_eq!(rows(&table, prefix), expected, "{prefix}");
+        }
+    }
+
+    #[test]
+    fn finds_every_key_of_a_sorted_text() {
+        let keys: Vec<String> = (1..200)
+            .map(|i| "k".repeat(i % 7 + 1) + &"z".repeat(i))
+            .collect();
+        let mut sorted: Vec<String> = keys.iter().map(|key| format!("{key} v")).collect();
+        sorted.sort();
+        for line_break in ["\n", "\r\n"] {
+            let table = table(&sorted.join(line_break));
+            for key in &keys {
+                assert_eq!(rows(&table, &format!("{key} ")), [format!("{key} v")]);
+                assert!(rows(&table, &format!("{key}a ")).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_shorter_than_the_prefix_sorts_before_it() {
+        for line_break in ["\n", "\r\n"] {
+            let table = table(&["a", "ab", "abc"].join(line_break));
+            assert_eq!(rows(&table, "ab"), ["ab", "abc"]);
+            assert_eq!(rows(&table, "abc"), ["abc"]);
+            assert!(rows(&table, "abcd").is_empty());
+        }
+    }
+
+    #[test]
+    fn a_header_is_skipped() {
+        for text in [
+            "# format org.openvanilla.mcbopomofo.sorted\na",
+            "# format org.openvanilla.mcbopomofo.sorted\r\n\r\na\0",
+        ] {
+            let table = table(text);
+            assert!(table.has_header());
+            assert_eq!(rows(&table, ""), ["a"]);
+        }
+        for text in ["a", "## format org.openvanilla.mcbopomofo.sorted\na", ""] {
+            assert!(!table(text).has_header(), "{text}");
+        }
+    }
+
+    #[test]
+    fn files_need_the_header_and_some_content() {
+        let path = std::env::temp_dir().join(format!("mcbopomofo-table-{}", std::process::id()));
+        fs::write(&path, "a 1\n").unwrap();
+        let without_header = Table::open(Source::File(&path)).unwrap();
+        assert_eq!(without_header.rows("a").count(), 0);
+        fs::write(&path, "").unwrap();
+        assert!(Table::open(Source::File(&path)).is_err());
+        fs::remove_file(&path).unwrap();
+        assert!(Table::open(Source::File(&path)).is_err());
+    }
+}

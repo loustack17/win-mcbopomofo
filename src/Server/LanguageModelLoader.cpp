@@ -71,8 +71,16 @@ LanguageModelLoader::LanguageModelLoader(
       McBopomofo::fcitx5_compat::locate(kBpmfvPUAFilename);
   std::string variantsFilePath =
       McBopomofo::fcitx5_compat::locate(kBpmfvVariantsFilename);
+#ifdef _WIN32
+  // The located paths are UTF-8, but std::filesystem::path reads a narrow
+  // string as ANSI.
+  bool puaLoaded = variantAnnotator_->loadPUAFile(Utf8ToUtf16(puaFilePath));
+  bool variantsLoaded =
+      variantAnnotator_->loadVariantsFile(Utf8ToUtf16(variantsFilePath));
+#else
   bool puaLoaded = variantAnnotator_->loadPUAFile(puaFilePath);
   bool variantsLoaded = variantAnnotator_->loadVariantsFile(variantsFilePath);
+#endif
   FCITX_MCBOPOMOFO_INFO() << "Bopomofo annotation PUA db path: " << puaFilePath
                           << ", loaded: " << puaLoaded;
   FCITX_MCBOPOMOFO_INFO() << "Bopomofo variants db path: " << variantsFilePath
@@ -83,12 +91,6 @@ LanguageModelLoader::LanguageModelLoader(
       McBopomofo::fcitx5_compat::locate(kAssociatedPhrasesV2Path);
   FCITX_MCBOPOMOFO_INFO() << "Associated phrases: " << associatedPhrasesV2Path;
   lm_->loadAssociatedPhrasesV2(associatedPhrasesV2Path.c_str());
-
-  FCITX_MCBOPOMOFO_INFO() << "Set macro converter";
-  auto converter = [this](const std::string& input) {
-    return this->inputMacroController_.handle(input);
-  };
-  lm_->setMacroConverter(converter);
 
   std::string userDataPath = McBopomofo::fcitx5_compat::userDirectory();
 
@@ -258,7 +260,7 @@ bool LanguageModelLoader::reloadUserModelsIfNeeded() {
   // On Windows, std::filesystem::path::string() converts native UTF-16 to the
   // active system ANSI code page (e.g., CP950/Big5 on Traditional Chinese
   // locale), which corrupts paths containing characters outside that code page.
-  // Since MemoryMappedFile expects a UTF-8 encoded const char* path on all
+  // Since McBopomofoLM expects a UTF-8 encoded const char* path on all
   // platforms, we explicitly convert the native UTF-16 path (wstring()) to
   // UTF-8 using Utf16ToUtf8.
   if (shouldReloadUserPhrases) {
@@ -283,11 +285,6 @@ bool LanguageModelLoader::reloadUserModelsIfNeeded() {
 #endif
 
   return shouldReloadUserPhrases || shouldReloadPhrasesReplacement;
-}
-
-std::vector<McBopomofoLM::UserFileIssue>
-LanguageModelLoader::getUserFileIssues() const {
-  return lm_->getUserFileIssues();
 }
 
 void LanguageModelLoader::populateUserDataFilesIfNeeded() {

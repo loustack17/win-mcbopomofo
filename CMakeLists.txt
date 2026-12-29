@@ -104,15 +104,9 @@ add_test(NAME MigratedFeaturesTest COMMAND MigratedFeaturesTest)
 set(ENGINE_DIR ${CMAKE_SOURCE_DIR}/src/Server/Engine)
 add_executable(EngineTest
     ${ENGINE_DIR}/AssociatedPhrasesV2Test.cpp
-    ${ENGINE_DIR}/ByteBlockBackedDictionaryTest.cpp
     ${ENGINE_DIR}/McBopomofoLMTest.cpp
-    ${ENGINE_DIR}/MemoryMappedFileTest.cpp
-    ${ENGINE_DIR}/ParselessLMTest.cpp
-    ${ENGINE_DIR}/ParselessPhraseDBTest.cpp
-    ${ENGINE_DIR}/PhraseReplacementMapTest.cpp
     ${ENGINE_DIR}/UTF8HelperTest.cpp
     ${ENGINE_DIR}/UserOverrideModelTest.cpp
-    ${ENGINE_DIR}/UserPhrasesLMTest.cpp
     ${ENGINE_DIR}/VariantAnnotatorTest.cpp
     ${ENGINE_DIR}/Mandarin/MandarinTest.cpp
     ${ENGINE_DIR}/gramambular2/reading_grid_test.cpp)
@@ -158,14 +152,3 @@ add_executable(PipeTest tests/PipeTest.cpp)
 target_include_directories(PipeTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
 target_link_libraries(PipeTest PRIVATE Common gtest_main)
 add_test(NAME PipeTest COMMAND PipeTest)
-
-add_executable(InputMacroTest
-    tests/InputMacroTest.cpp
-    src/Server/InputMacro.cpp)
-target_include_directories(InputMacroTest PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/Server
-    ${CMAKE_SOURCE_DIR}/src/Common
-    ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
-target_link_libraries(InputMacroTest PRIVATE McBopomofoCoreRs gtest_main icuuc icuin)
-add_dependencies(InputMacroTest McBopomofoCoreRsBuild)
-add_test(NAME InputMacroTest COMMAND InputMacroTest)

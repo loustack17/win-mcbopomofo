@@ -5,14 +5,8 @@ set(ENGINE_DIR ${SERVER_DIR}/Engine)
 # Core Engine static library
 add_library(McBopomofoEngine STATIC
     ${ENGINE_DIR}/AssociatedPhrasesV2.cpp
-    ${ENGINE_DIR}/ByteBlockBackedDictionary.cpp
     ${ENGINE_DIR}/McBopomofoLM.cpp
-    ${SERVER_DIR}/MemoryMappedFileWin.cpp
-    ${ENGINE_DIR}/ParselessLM.cpp
-    ${ENGINE_DIR}/ParselessPhraseDB.cpp
-    ${ENGINE_DIR}/PhraseReplacementMap.cpp
     ${ENGINE_DIR}/UserOverrideModel.cpp
-    ${ENGINE_DIR}/UserPhrasesLM.cpp
     ${ENGINE_DIR}/UTF8Helper.cpp
     ${ENGINE_DIR}/gramambular2/reading_grid.cpp
     ${ENGINE_DIR}/Mandarin/Mandarin.cpp
@@ -25,12 +19,11 @@ add_library(McBopomofoEngine STATIC
     ${SERVER_DIR}/NumberInputHelper.cpp
     ${SERVER_DIR}/IcuTransformInputHelper.cpp
     ${SERVER_DIR}/DictionaryService.cpp
-    ${SERVER_DIR}/InputMacro.cpp
 )
 
 # Include directories for the engine
 target_include_directories(McBopomofoEngine PUBLIC
-    ${SERVER_DIR} # For sys/mman.h and sibling utility folders
+    ${SERVER_DIR} # For sibling utility folders
     ${ENGINE_DIR}
     ${ENGINE_DIR}/gramambular2
     ${ENGINE_DIR}/Mandarin
@@ -45,7 +38,7 @@ set_target_properties(McBopomofoEngine PROPERTIES CXX_STANDARD 17 CXX_STANDARD_R
 
 # MSVC C++ compatibility for older code
 if(MSVC)
-    target_compile_options(McBopomofoEngine PRIVATE /Zc:char8_t- /FS /FI"${CMAKE_CURRENT_SOURCE_DIR}/IteratorCompat.h")
+    target_compile_options(McBopomofoEngine PRIVATE /Zc:char8_t- /FS)
 endif()
 
 # Server executable

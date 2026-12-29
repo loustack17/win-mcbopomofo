@@ -29,7 +29,6 @@
 #include <memory>
 #include <string>
 
-#include "InputMacro.h"
 #include "KeyHandlerTestFixture.h"
 
 using namespace McBopomofo;
@@ -56,12 +55,7 @@ constexpr char kJinTian[] = "rup wu0 ";
 
 class MigratedFeaturesTest : public KeyHandlerTest {
  protected:
-  void SetUp() override {
-    auto lm = std::make_shared<McBopomofoLM>();
-    lm->setMacroConverter(
-        [this](const std::string& input) { return macros_.handle(input); });
-    keyHandler_ = makeKeyHandler(kModel, lm);
-  }
+  void SetUp() override { keyHandler_ = makeKeyHandler(kModel); }
 
   // Types "，你好", with the punctuation as a node of its own, and returns what
   // Ctrl+Enter commits.
@@ -100,7 +94,6 @@ class MigratedFeaturesTest : public KeyHandlerTest {
     return dynamic_cast<InputStates::NumberInput&>(*state_);
   }
 
-  InputMacroController macros_;
   int errors_ = 0;
 };
 
