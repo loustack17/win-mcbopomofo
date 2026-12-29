@@ -6,14 +6,13 @@ set(ENGINE_DIR ${SERVER_DIR}/Engine)
 add_library(McBopomofoEngine STATIC
     ${ENGINE_DIR}/AssociatedPhrasesV2.cpp
     ${ENGINE_DIR}/McBopomofoLM.cpp
-    ${ENGINE_DIR}/UserOverrideModel.cpp
     ${ENGINE_DIR}/UTF8Helper.cpp
-    ${ENGINE_DIR}/gramambular2/reading_grid.cpp
     ${SERVER_DIR}/BopomofoReading.cpp
     ${SERVER_DIR}/CandidateUsage.cpp
     ${SERVER_DIR}/InputState.cpp
     ${SERVER_DIR}/KeyHandler.cpp
     ${SERVER_DIR}/Log.cpp
+    ${SERVER_DIR}/ReadingGrid.cpp
     ${ENGINE_DIR}/VariantAnnotator.cpp
     ${SERVER_DIR}/Big5Utils/Big5Utils.cpp
     ${SERVER_DIR}/NumberInputHelper.cpp
@@ -25,7 +24,6 @@ add_library(McBopomofoEngine STATIC
 target_include_directories(McBopomofoEngine PUBLIC
     ${SERVER_DIR} # For sibling utility folders
     ${ENGINE_DIR}
-    ${ENGINE_DIR}/gramambular2
     ${CMAKE_SOURCE_DIR}/src/Common
     ${CMAKE_SOURCE_DIR}/third_party/OpenCC/src
 )

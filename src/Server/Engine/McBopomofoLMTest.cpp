@@ -81,8 +81,8 @@ TEST(McBopomofoLMTest, PrimaryLanguageModel) {
   EXPECT_FALSE(lm.hasUnigrams("ㄉㄨㄥˋ-ㄘˊ"));
   auto unigrams = lm.getUnigrams("ㄇㄧㄥˊ-ㄘˊ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "名詞");
-  EXPECT_LT(unigrams[0].score(), 0);
+  EXPECT_EQ(unigrams[0].value, "名詞");
+  EXPECT_LT(unigrams[0].score, 0);
 }
 
 TEST(McBopomofoLMTest, AssociatedPhrasesV2) {
@@ -106,7 +106,7 @@ TEST(McBopomofoLMTest, UserPhrases) {
 
   auto unigrams = lm.getUnigrams("ㄇㄧㄥˊ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "茗");
+  EXPECT_EQ(unigrams[0].value, "茗");
 }
 
 TEST(McBopomofoLMTest, ExcludedPhrases) {
@@ -128,12 +128,12 @@ TEST(McBopomofoLMTest, PhraseReplacementMap) {
                               sizeof(kPhreaseReplacementMapData));
   auto unigrams = lm.getUnigrams("ㄉㄨㄥˋ-ㄗㄨㄛˋ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "動作");
+  EXPECT_EQ(unigrams[0].value, "動作");
 
   lm.setPhraseReplacementEnabled(true);
   unigrams = lm.getUnigrams("ㄉㄨㄥˋ-ㄗㄨㄛˋ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "动作");
+  EXPECT_EQ(unigrams[0].value, "动作");
 }
 
 TEST(McBopomofoLMTest, PhraseReplacementMapDeduplicates) {
@@ -147,7 +147,7 @@ TEST(McBopomofoLMTest, PhraseReplacementMapDeduplicates) {
   lm.setPhraseReplacementEnabled(true);
   unigrams = lm.getUnigrams("ㄙㄜˋ-ㄍㄨˇ");
   ASSERT_EQ(unigrams.size(), 1);
-  EXPECT_EQ(unigrams[0].value(), "渋谷");
+  EXPECT_EQ(unigrams[0].value, "渋谷");
 }
 
 TEST(McBopomofoLMTest, UserPhrasesOverrideDefaultLanguageModelPhrases) {
@@ -155,12 +155,12 @@ TEST(McBopomofoLMTest, UserPhrasesOverrideDefaultLanguageModelPhrases) {
   lm.loadLanguageModel(kPrimaryLMData, sizeof(kPrimaryLMData));
   auto unigrams = lm.getUnigrams("ㄔㄥˊ-ㄕˋ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "城市");
+  EXPECT_EQ(unigrams[0].value, "城市");
 
   lm.loadUserPhrases(kUserPhrasesData, sizeof(kUserPhrasesData));
   unigrams = lm.getUnigrams("ㄔㄥˊ-ㄕˋ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "程式");
+  EXPECT_EQ(unigrams[0].value, "程式");
 }
 
 TEST(McBopomofoLMTest, MonoSyllableUserPhrasesNeedRewrite) {
@@ -170,12 +170,12 @@ TEST(McBopomofoLMTest, MonoSyllableUserPhrasesNeedRewrite) {
 
   auto unigrams = lm.getUnigrams("ㄉㄨㄥˋ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "丼");
+  EXPECT_EQ(unigrams[0].value, "丼");
   // This user unigram's score is recomputed and must be < kUserUnigramScore.
-  EXPECT_LT(unigrams[0].score(), McBopomofoLM::kUserUnigramScore);
-  EXPECT_GT(unigrams[0].score(), unigrams[1].score());
+  EXPECT_LT(unigrams[0].score, McBopomofoLM::kUserUnigramScore);
+  EXPECT_GT(unigrams[0].score, unigrams[1].score);
   // The delta between the two should be minuscule.
-  EXPECT_LT(std::abs(unigrams[0].score() - unigrams[1].score()), 0.000001);
+  EXPECT_LT(std::abs(unigrams[0].score - unigrams[1].score), 0.000001);
 }
 
 TEST(McBopomofoLMTest, MultipleSyllableUserPhrasesNeedNoRewrite) {
@@ -185,11 +185,11 @@ TEST(McBopomofoLMTest, MultipleSyllableUserPhrasesNeedNoRewrite) {
 
   auto unigrams = lm.getUnigrams("ㄇㄧㄥˊ-ㄘˋ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "名刺");
+  EXPECT_EQ(unigrams[0].value, "名刺");
   // This user unigram's score is not recomputed, so is still kUserUnigramScore.
-  EXPECT_EQ(unigrams[0].score(), McBopomofoLM::kUserUnigramScore);
-  EXPECT_EQ(unigrams[1].value(), "名次");
-  EXPECT_LT(unigrams[1].score(), 0);
+  EXPECT_EQ(unigrams[0].score, McBopomofoLM::kUserUnigramScore);
+  EXPECT_EQ(unigrams[1].value, "名次");
+  EXPECT_LT(unigrams[1].score, 0);
 }
 
 TEST(McBopomofoLMTest, ExternalConverterWhenNotSetThenEnablingItIsNoOp) {
@@ -199,7 +199,7 @@ TEST(McBopomofoLMTest, ExternalConverterWhenNotSetThenEnablingItIsNoOp) {
 
   auto unigrams = lm.getUnigrams("ㄇㄧㄥˊ-ㄘˊ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "名詞");
+  EXPECT_EQ(unigrams[0].value, "名詞");
 }
 
 TEST(McBopomofoLMTest, ExternalConverter) {
@@ -208,14 +208,14 @@ TEST(McBopomofoLMTest, ExternalConverter) {
 
   auto unigrams = lm.getUnigrams("ㄇㄧㄥˊ-ㄘˊ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "名詞");
+  EXPECT_EQ(unigrams[0].value, "名詞");
 
   lm.setExternalConverterEnabled(true);
   lm.setExternalConverter([](const auto& value) { return value + "!"; });
 
   unigrams = lm.getUnigrams("ㄇㄧㄥˊ-ㄘˊ");
   ASSERT_FALSE(unigrams.empty());
-  EXPECT_EQ(unigrams[0].value(), "名詞!");
+  EXPECT_EQ(unigrams[0].value, "名詞!");
 }
 
 TEST(McBopomofoLMTest, ExternalConverterConversionResultsAreDeduplicated) {
@@ -230,7 +230,7 @@ TEST(McBopomofoLMTest, ExternalConverterConversionResultsAreDeduplicated) {
 
   unigrams = lm.getUnigrams("ㄇㄧㄥˊ");
   ASSERT_EQ(unigrams.size(), 1);
-  EXPECT_EQ(unigrams[0].value(), "!");
+  EXPECT_EQ(unigrams[0].value, "!");
 }
 
 }  // namespace McBopomofo

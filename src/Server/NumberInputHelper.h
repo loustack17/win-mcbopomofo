@@ -28,14 +28,14 @@
 #include <string>
 #include <vector>
 
-#include "gramambular2/language_model.h"
+#include "McBopomofoLM.h"
 
 namespace McBopomofo {
 namespace NumberInputHelper {
 
 std::vector<std::string> FillCandidatesWithNumber(
     std::string number,
-    std::shared_ptr<Formosa::Gramambular2::LanguageModel> languageModel);
+    std::shared_ptr<McBopomofoLM> languageModel);
 
 }  // namespace NumberInputHelper
 }  // namespace McBopomofo

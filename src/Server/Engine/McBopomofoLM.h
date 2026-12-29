@@ -31,14 +31,19 @@
 #include <vector>
 
 #include "AssociatedPhrasesV2.h"
-#include "gramambular2/language_model.h"
 
 namespace McBopomofo {
 
 // The primary dictionary combined with the user's phrases, exclusions and
 // replacements. It does not watch the user files: its owner reloads them.
-class McBopomofoLM : public Formosa::Gramambular2::LanguageModel {
+class McBopomofoLM {
  public:
+  struct Unigram {
+    std::string value;
+    double score = 0;  // Usually a log probability.
+    std::string rawValue;
+  };
+
   static constexpr double kUserUnigramScore = 0;
 
   McBopomofoLM();
@@ -59,10 +64,12 @@ class McBopomofoLM : public Formosa::Gramambular2::LanguageModel {
                        const char* excludedPhrasesDataPath);
   void loadPhraseReplacementMap(const char* phraseReplacementPath);
 
-  std::vector<Formosa::Gramambular2::LanguageModel::Unigram> getUnigrams(
-      const std::string& key) override;
+  std::vector<Unigram> getUnigrams(const std::string& key);
 
-  bool hasUnigrams(const std::string& key) override;
+  bool hasUnigrams(const std::string& key);
+
+  // The Rust dictionary, for the Rust functions that look words up.
+  [[nodiscard]] const void* dictionary() const { return dictionary_.get(); }
 
   std::vector<AssociatedPhrasesV2::Phrase> findAssociatedPhrasesV2(
       const std::string& prefixValue,
