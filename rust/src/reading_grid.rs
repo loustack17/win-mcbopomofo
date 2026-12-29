@@ -198,8 +198,9 @@ impl ReadingGrid {
 
     /// Removes the nodes that start before `position` and reach beyond it.
     fn remove_nodes_crossing(&mut self, position: usize) {
-        for start in first_start_reaching(position)..position {
-            self.spans[start].remove_nodes_longer_than(position - start);
+        let first_start = first_start_reaching(position);
+        for (start, span) in (first_start..).zip(&mut self.spans[first_start..position]) {
+            span.remove_nodes_longer_than(position - start);
         }
     }
 
