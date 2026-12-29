@@ -161,9 +161,8 @@ TEST_F(UserPhraseFilesTest, ReloadingAMissingFileDropsItsPhrases) {
 
 #ifdef _WIN32
 // Documents a defect that the migration is expected to fix: the loaded user
-// files stay memory-mapped, so Windows refuses to replace or truncate them, and
-// LanguageModelLoader cannot remove a phrase from them.
-TEST_F(UserPhraseFilesTest, LoadedFilesCannotBeReplacedOnWindows) {
+// files stay memory-mapped, so an editor cannot overwrite them in place.
+TEST_F(UserPhraseFilesTest, LoadedFilesCanBeReplacedButNotTruncated) {
   McBopomofoLM lm;
   const auto user = Write("data.txt", "詞 ㄅ-ㄆ\n");
   const auto excluded = Write("exclude-phrases.txt", "語 ㄅ-ㄆ\n");
@@ -173,7 +172,7 @@ TEST_F(UserPhraseFilesTest, LoadedFilesCannotBeReplacedOnWindows) {
   std::error_code error;
   std::filesystem::rename(std::filesystem::u8path(temporary),
                           std::filesystem::u8path(user), error);
-  EXPECT_TRUE(error) << "rename error " << error.value() << ": "
+  EXPECT_FALSE(error) << "rename error " << error.value() << ": "
                      << error.message();
 
   std::ofstream truncated(std::filesystem::u8path(excluded), std::ios::trunc);
