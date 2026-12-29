@@ -23,28 +23,49 @@
 
 #pragma once
 #include <SimpleConverter.hpp>
+#include <filesystem>
+#include <functional>
 #include <memory>
+#include <string>
 
-#include "InputState.h"
-#include "KeyHandler.h"
+#include "DictionaryService.h"
+#include "InputMode.h"
+#include "Key.h"
+#include "KeyboardLayout.h"
+#include "RustCore.h"
 #include "UIInterface.h"
 
 namespace McBopomofo {
 
+class McBopomofoLM;
+class UserPhraseAdder;
+class VariantAnnotator;
+
+// Connects the input session, which is written in Rust, to the dictionaries,
+// the user's phrases and the UI.
 class InputController {
  public:
-  class LocalizedStrings {
-   public:
-    virtual ~LocalizedStrings() = default;
-    virtual std::string boost() = 0;
-    virtual std::string exclude() = 0;
-    virtual std::string cancel() = 0;
-    virtual std::string boostPrompt() = 0;
-    virtual std::string excludePrompt() = 0;
+  // Templates in which %s and %d stand for what is filled in.
+  struct LocalizedStrings {
+    std::string cursorBetweenSyllables;
+    std::string syllablesRequired;
+    std::string syllablesMaximum;
+    std::string phraseAlreadyExists;
+    std::string pressEnterToAddThePhrase;
+    std::string markingNotAvailable;
+    std::string fontAnnotationTooltip;
+    std::string fontAnnotationTooltipAdvanced;
+    std::string boost;
+    std::string exclude;
+    std::string cancel;
+    std::string boostPrompt;
+    std::string excludePrompt;
   };
 
-  InputController(std::shared_ptr<KeyHandler> keyHandler, UIInterface* ui,
-                  std::unique_ptr<LocalizedStrings> localizedStrings);
+  InputController(std::shared_ptr<McBopomofoLM> languageModel,
+                  std::shared_ptr<VariantAnnotator> variantAnnotator,
+                  std::shared_ptr<UserPhraseAdder> userPhraseAdder,
+                  UIInterface* ui, const LocalizedStrings& strings);
   ~InputController() = default;
 
   // Handles a key press and returns true if the key was consumed by the IME.
@@ -82,48 +103,43 @@ class InputController {
   void setBeepOnError(bool enabled) { beepOnError_ = enabled; }
   void refreshUI();
 
+  // The file that counts chosen candidates.
+  void setCandidateUsagePath(const std::filesystem::path& path);
+  void loadDictionaryServices(const std::string& jsonPath);
   void setDataDirectory(const std::filesystem::path& dataDir);
   void toggleChineseConversion();
   bool isChineseConversionEnabled() const;
 
-  int candidateIndex() const { return candidateIndex_; }
-  InputState* currentState() const { return currentState_.get(); }
-  void setStateForTesting(std::unique_ptr<InputState> state,
-                          int candidateIndex = -1) {
-    currentState_ = std::move(state);
-    candidateIndex_ = candidateIndex;
-  }
+  // The highlighted candidate, or -1 when there are no candidates.
+  int candidateIndex() const;
 
  private:
-  void enterNewState_(std::unique_ptr<InputState> previousState,
-                      std::unique_ptr<InputState> newState);
-  void handleError_() const;
+  struct SessionDeleter {
+    void operator()(void* session) const { mcb_session_free(session); }
+  };
+
+  void applySettings_();
+  // Performs what a call into the session asks for, after it has returned.
+  void deliver_(const std::function<void(McbEffectReceiver)>& call);
   void notifyUI_();
   IPC::StateUpdatePayload buildStateUpdatePayload_() const;
-  bool handleCandidateKey_(
-      const Key& key,
-      const McBopomofo::KeyHandler::StateCallback& stateCallback,
-      const McBopomofo::KeyHandler::ErrorCallback& errorCallback);
-  bool handleCandidateNavigation_(const Key& key);
-  void moveCandidateCursor_(bool forward);
-  void moveCandidatePage_(bool forward);
-  void selectCandidate_(
-      int index, const McBopomofo::KeyHandler::StateCallback& stateCallback);
 
-  std::shared_ptr<KeyHandler> keyHandler_;
+  std::shared_ptr<McBopomofoLM> lm_;
+  std::shared_ptr<VariantAnnotator> variantAnnotator_;
+  std::shared_ptr<UserPhraseAdder> userPhraseAdder_;
   UIInterface* ui_;
-  std::unique_ptr<InputState> currentState_;
-  int candidateIndex_ = -1;
+  std::unique_ptr<void, SessionDeleter> session_;
+  DictionaryServices dictionaryServices_;
+
+  McbSettings settings_{};
   std::string candidateKeys_ = "123456789";
   int candidateKeysCount_ = 9;
-  bool candidateWindowVertical_ = false;
-  std::string selectionAction_ = "None";
   int candidateFontSize_ = 16;
   IPC::CandidateWindowColors candidateWindowColors_;
   bool beepOnError_ = true;
+  bool chineseConversionEnabled_ = false;
 
   std::unique_ptr<opencc::SimpleConverter> openccConverter_;
-  std::unique_ptr<LocalizedStrings> localizedStrings_;
 };
 
 }  // namespace McBopomofo

@@ -31,7 +31,6 @@
 
 #include "UTF8Helper.h"
 #include "UTFHelper.h"
-#include "resource.h"
 
 namespace McBopomofo {
 
@@ -89,30 +88,6 @@ std::string ExtractJsonString(const std::string& json, const std::string& key,
   return unescaped;
 }
 
-class CharacterInfoService : public DictionaryService {
- public:
-  std::string name() const override {
-    return Utf16ToUtf8(
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_CHARACTER_INFORMATION));
-  }
-
-  void lookup(std::string phrase, InputState* state, size_t /** serviceIndex */,
-              const StateCallback& stateCallback) override {
-    auto* selecting = dynamic_cast<InputStates::SelectingDictionary*>(state);
-    if (selecting != nullptr) {
-      auto copy =
-          std::make_unique<InputStates::SelectingDictionary>(*selecting);
-      auto newState = std::make_unique<InputStates::ShowingCharInfo>(
-          std::move(copy), phrase);
-      stateCallback(std::move(newState));
-    }
-  }
-
-  std::string textForMenu(std::string /** selectedString */) const override {
-    return name();
-  }
-};
-
 class SimpleDictionaryService : public DictionaryService {
  public:
   SimpleDictionaryService(std::string name, std::string urlTemplate)
@@ -120,18 +95,12 @@ class SimpleDictionaryService : public DictionaryService {
 
   std::string name() const override { return name_; }
 
-  void lookup(std::string phrase, InputState* /** state */,
-              size_t /** serviceIndex */,
-              const StateCallback& /** stateCallback */) override {
+  void lookup(const std::string& phrase) override {
     std::string url = GetUrl(phrase);
     if (url.empty()) {
       return;
     }
     ShellExecuteW(NULL, L"open", Utf8ToUtf16(url).c_str(), NULL, NULL, SW_SHOW);
-  }
-
-  std::string textForMenu(std::string selectedString) const override {
-    return name_;
   }
 
   std::string GetUrl(const std::string& phrase) const {
@@ -163,14 +132,7 @@ class SimpleDictionaryService : public DictionaryService {
 DictionaryServices::DictionaryServices() {}
 DictionaryServices::~DictionaryServices() {}
 
-void DictionaryServices::load() {
-  services_.clear();
-  services_.push_back(std::make_unique<CharacterInfoService>());
-  load("data\\dictionary_service.json");
-}
-
 void DictionaryServices::load(const std::string& jsonPath) {
-  // services_.clear(); // Removed as we want to keep CharacterInfoService
   std::ifstream file(jsonPath);
   if (!file.is_open()) {
     return;
@@ -192,23 +154,19 @@ void DictionaryServices::load(const std::string& jsonPath) {
   }
 }
 
-void DictionaryServices::lookup(std::string phrase, size_t serviceIndex,
-                                InputState* state,
-                                const StateCallback& stateCallback) {
+void DictionaryServices::lookup(const std::string& phrase,
+                                size_t serviceIndex) {
   if (serviceIndex < services_.size()) {
-    services_[serviceIndex]->lookup(phrase, state, serviceIndex, stateCallback);
+    services_[serviceIndex]->lookup(phrase);
   }
 }
 
-std::vector<std::string> DictionaryServices::menuForPhrase(
-    const std::string& phrase) {
-  std::vector<std::string> menu;
-  for (const auto& svc : services_) {
-    menu.push_back(svc->name());
+std::vector<std::string> DictionaryServices::names() const {
+  std::vector<std::string> names;
+  for (const auto& service : services_) {
+    names.push_back(service->name());
   }
-  return menu;
+  return names;
 }
-
-bool DictionaryServices::hasServices() { return !services_.empty(); }
 
 }  // namespace McBopomofo

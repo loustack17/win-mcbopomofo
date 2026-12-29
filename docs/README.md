@@ -13,7 +13,7 @@ This directory currently contains the following files:
 - `candidate-ui-routing.md`
   Describes the current split between the TSF Client and Server-owned custom candidate / tooltip popup windows.
 - `input-state-transitions.md`
-  Describes the `InputState` types and major state transition paths.
+  Describes the input session states and major transition paths.
 - `logging.md`
   Describes the logging mechanism, log file locations, and how to use the logging macros.
 - `encoding.md`

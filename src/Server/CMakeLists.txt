@@ -6,9 +6,6 @@ set(ENGINE_DIR ${SERVER_DIR}/Engine)
 add_library(McBopomofoEngine STATIC
     ${ENGINE_DIR}/McBopomofoLM.cpp
     ${ENGINE_DIR}/UTF8Helper.cpp
-    ${SERVER_DIR}/Composition.cpp
-    ${SERVER_DIR}/InputState.cpp
-    ${SERVER_DIR}/KeyHandler.cpp
     ${SERVER_DIR}/Log.cpp
     ${ENGINE_DIR}/VariantAnnotator.cpp
     ${SERVER_DIR}/DictionaryService.cpp

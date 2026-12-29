@@ -76,8 +76,6 @@ class McBopomofoLM {
   void setExternalConverter(
       std::function<std::string(const std::string&)> externalConverter);
 
-  std::string convertMacro(const std::string& input) const;
-
   // The data is copied.
   void loadLanguageModel(const char* data, size_t length);
   void loadAssociatedPhrasesV2(const char* data, size_t length);

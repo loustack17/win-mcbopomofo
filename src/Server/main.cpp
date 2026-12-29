@@ -41,7 +41,6 @@
 #include "CandidateWindow.h"
 #include "CandidateWindowColors.h"
 #include "InputController.h"
-#include "KeyHandler.h"
 #include "LanguageModelLoader.h"
 #include "Log.h"
 #include "McBopomofoLM.h"
@@ -455,9 +454,7 @@ class ServerUI : public UIInterface {
 };
 
 class WinLocalizedStrings
-    : public McBopomofo::LocalizedStrings,
-      public McBopomofo::InputController::LocalizedStrings,
-      public McBopomofo::LanguageModelLoader::LocalizedStrings {
+    : public McBopomofo::LanguageModelLoader::LocalizedStrings {
  public:
   // LanguageModelLoader::LocalizedStrings
   std::string userPhraseFileHeader() override {
@@ -466,90 +463,34 @@ class WinLocalizedStrings
   std::string excludedPhraseFileHeader() override {
     return "# McBopomofo Excluded Phrases\n";
   }
-
-  // KeyHandler::LocalizedStrings
-  std::string cursorIsBetweenSyllables(
-      const std::string& prevReading, const std::string& nextReading) override {
-    std::wstring fmt = LoadLocalizedStringW(GetModuleHandle(NULL),
-                                            IDS_CURSOR_BETWEEN_SYLLABLES);
-    WCHAR buffer[256] = {};
-    swprintf_s(buffer, fmt.c_str(), Utf8ToUtf16(prevReading).c_str(),
-               Utf8ToUtf16(nextReading).c_str());
-    return Utf16ToUtf8(buffer);
-  }
-
-  std::string syllablesRequired(size_t syllables) override {
-    std::wstring fmt =
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_SYLLABLES_REQUIRED);
-    WCHAR buffer[128] = {};
-    swprintf_s(buffer, fmt.c_str(), static_cast<int>(syllables));
-    return Utf16ToUtf8(buffer);
-  }
-
-  std::string syllablesMaximum(size_t syllables) override {
-    std::wstring fmt =
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_SYLLABLES_MAXIMUM);
-    WCHAR buffer[128] = {};
-    swprintf_s(buffer, fmt.c_str(), static_cast<int>(syllables));
-    return Utf16ToUtf8(buffer);
-  }
-
-  std::string phraseAlreadyExists() override {
-    return Utf16ToUtf8(
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_PHRASE_ALREADY_EXISTS));
-  }
-
-  std::string pressEnterToAddThePhrase() override {
-    return Utf16ToUtf8(LoadLocalizedStringW(GetModuleHandle(NULL),
-                                            IDS_PRESS_ENTER_TO_ADD_THE_PHRASE));
-  }
-
-  std::string markedWithSyllablesAndStatus(const std::string&,
-                                           const std::string&,
-                                           const std::string& status) override {
-    return status;
-  }
-
-  std::string bopomofoFontAnnotationModeTooltip(bool, bool pua) override {
-    UINT id = pua ? IDS_FONT_ANNOTATION_MODE_TOOLTIP_ADVANCED
-                  : IDS_FONT_ANNOTATION_MODE_TOOLTIP;
-    return Utf16ToUtf8(LoadLocalizedStringW(GetModuleHandle(NULL), id));
-  }
-
-  std::string markingNotAvailableInFontAnnotationMode() override {
-    return Utf16ToUtf8(LoadLocalizedStringW(
-        GetModuleHandle(NULL),
-        IDS_MARKING_NOT_AVAILABLE_IN_FONT_ANNOTATION_MODE));
-  }
-
-  // InputController::LocalizedStrings
-  std::string boost() override {
-    return Utf16ToUtf8(LoadLocalizedStringW(GetModuleHandle(NULL), IDS_BOOST));
-  }
-  std::string exclude() override {
-    return Utf16ToUtf8(
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_EXCLUDE));
-  }
-  std::string cancel() override {
-    return Utf16ToUtf8(LoadLocalizedStringW(GetModuleHandle(NULL), IDS_CANCEL));
-  }
-  std::string boostPrompt() override {
-    return Utf16ToUtf8(
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_BOOST_PROMPT));
-  }
-  std::string excludePrompt() override {
-    return Utf16ToUtf8(
-        LoadLocalizedStringW(GetModuleHandle(NULL), IDS_EXCLUDE_PROMPT));
-  }
 };
 
-class DummyUserPhraseAdder : public UserPhraseAdder {
- public:
-  void addUserPhrase(const std::string_view&,
-                     const std::string_view&) override {}
-  void removeUserPhrase(const std::string_view&,
-                        const std::string_view&) override {}
-};
+static std::string LoadLocalizedString(UINT id) {
+  return Utf16ToUtf8(LoadLocalizedStringW(GetModuleHandle(NULL), id));
+}
+
+static InputController::LocalizedStrings LoadInputStrings() {
+  InputController::LocalizedStrings strings;
+  strings.cursorBetweenSyllables =
+      LoadLocalizedString(IDS_CURSOR_BETWEEN_SYLLABLES);
+  strings.syllablesRequired = LoadLocalizedString(IDS_SYLLABLES_REQUIRED);
+  strings.syllablesMaximum = LoadLocalizedString(IDS_SYLLABLES_MAXIMUM);
+  strings.phraseAlreadyExists = LoadLocalizedString(IDS_PHRASE_ALREADY_EXISTS);
+  strings.pressEnterToAddThePhrase =
+      LoadLocalizedString(IDS_PRESS_ENTER_TO_ADD_THE_PHRASE);
+  strings.markingNotAvailable =
+      LoadLocalizedString(IDS_MARKING_NOT_AVAILABLE_IN_FONT_ANNOTATION_MODE);
+  strings.fontAnnotationTooltip =
+      LoadLocalizedString(IDS_FONT_ANNOTATION_MODE_TOOLTIP);
+  strings.fontAnnotationTooltipAdvanced =
+      LoadLocalizedString(IDS_FONT_ANNOTATION_MODE_TOOLTIP_ADVANCED);
+  strings.boost = LoadLocalizedString(IDS_BOOST);
+  strings.exclude = LoadLocalizedString(IDS_EXCLUDE);
+  strings.cancel = LoadLocalizedString(IDS_CANCEL);
+  strings.boostPrompt = LoadLocalizedString(IDS_BOOST_PROMPT);
+  strings.excludePrompt = LoadLocalizedString(IDS_EXCLUDE_PROMPT);
+  return strings;
+}
 
 class WatchedFile {
  public:
@@ -807,29 +748,22 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     return 1;
   }
 
-  std::shared_ptr<KeyHandler> keyHandler(new KeyHandler(
-      lm, variantAnnotator, loader,
-      std::unique_ptr<LocalizedStrings>(new WinLocalizedStrings())));
-
-  if (!loader->userDataPath().empty()) {
-    keyHandler->setCandidateUsagePath(
-        std::filesystem::path(Utf8ToUtf16(loader->userDataPath())) /
-        "candidate-usage.txt");
-  }
-
   std::string dictionaryServiceJsonPath =
       (exeDir / "data" / "dictionary_service.json").string();
   LogDataFileStatus("Dictionary service file", dictionaryServiceJsonPath);
-  keyHandler->getDictionaryServices()->load(dictionaryServiceJsonPath);
-  FCITX_MCBOPOMOFO_INFO() << "Dictionary service load attempted from: "
-                          << dictionaryServiceJsonPath;
-
   ServerUI ui;
   ServerPopupController popupController;
   g_ServerPopupController = &popupController;
-  InputController controller(keyHandler, &ui,
-                             std::unique_ptr<InputController::LocalizedStrings>(
-                                 new WinLocalizedStrings()));
+  InputController controller(lm, variantAnnotator, loader, &ui,
+                             LoadInputStrings());
+  if (!loader->userDataPath().empty()) {
+    controller.setCandidateUsagePath(
+        std::filesystem::path(Utf8ToUtf16(loader->userDataPath())) /
+        "candidate-usage.txt");
+  }
+  controller.loadDictionaryServices(dictionaryServiceJsonPath);
+  FCITX_MCBOPOMOFO_INFO() << "Dictionary service load attempted from: "
+                          << dictionaryServiceJsonPath;
   g_Controller = &controller;
 
   controller.setDataDirectory(exeDir / "data");

@@ -28,6 +28,16 @@ namespace McBopomofo {
 
 enum class InputMode { McBopomofo, PlainBopomofo };
 
-}
+// What Ctrl+Enter commits. The settings file stores these values.
+enum class KeyHandlerCtrlEnter {
+  Disabled,
+  OutputBpmfReadings,
+  OutputHTMLRubyText,
+  OutputHanyuPinyin,
+  OutputTaiwanBrailleUnicode,
+  OutputTaiwanBrailleAscii,
+};
+
+}  // namespace McBopomofo
 
 #endif  // SRC_INPUTMODE_H_

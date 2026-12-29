@@ -1,9 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <memory>
+#include <string>
 
 #include "InputController.h"
-#include "KeyHandler.h"
 #include "LanguageModelLoader.h"
 #include "McBopomofoLM.h"
 #include "UIInterface.h"
@@ -28,43 +29,26 @@ class MockUI : public UIInterface {
   int updateCount = 0;
 };
 
-class DummyLocalizedStrings : public LocalizedStrings {
- public:
-  std::string cursorIsBetweenSyllables(const std::string&,
-                                       const std::string&) override {
-    return "";
-  }
-  std::string bopomofoFontAnnotationModeTooltip(bool, bool) override {
-    return "";
-  }
-  std::string syllablesRequired(size_t) override { return ""; }
-  std::string syllablesMaximum(size_t) override { return ""; }
-  std::string phraseAlreadyExists() override { return ""; }
-  std::string pressEnterToAddThePhrase() override { return ""; }
-  std::string markedWithSyllablesAndStatus(const std::string&,
-                                           const std::string&,
-                                           const std::string& s) override {
-    return s;
-  }
-  std::string markingNotAvailableInFontAnnotationMode() override { return ""; }
-};
+InputController::LocalizedStrings TestStrings() {
+  InputController::LocalizedStrings strings;
+  strings.boost = "Boost";
+  strings.exclude = "Exclude";
+  strings.cancel = "Cancel";
+  strings.boostPrompt = "Boost?";
+  strings.excludePrompt = "Exclude?";
+  return strings;
+}
 
-class DummyInputControllerLocalizedStrings
-    : public InputController::LocalizedStrings {
+class RecordingUserPhraseAdder : public UserPhraseAdder {
  public:
-  std::string boost() override { return "Boost"; }
-  std::string exclude() override { return "Exclude"; }
-  std::string cancel() override { return "Cancel"; }
-  std::string boostPrompt() override { return "Boost?"; }
-  std::string excludePrompt() override { return "Exclude?"; }
-};
-
-class DummyUserPhraseAdder : public UserPhraseAdder {
- public:
-  void addUserPhrase(const std::string_view&,
-                     const std::string_view&) override {}
+  void addUserPhrase(const std::string_view& reading,
+                     const std::string_view& phrase) override {
+    added = std::string(reading) + " " + std::string(phrase);
+  }
   void removeUserPhrase(const std::string_view&,
                         const std::string_view&) override {}
+
+  std::string added;
 };
 
 class BugReproTest : public ::testing::Test {
@@ -74,18 +58,20 @@ class BugReproTest : public ::testing::Test {
     // We don't necessarily need to load a full LM for these state-based bugs,
     // unless it's needed for the converter.
 
-    keyHandler = std::make_shared<KeyHandler>(
-        lm, nullptr, std::make_shared<DummyUserPhraseAdder>(),
-        std::make_unique<DummyLocalizedStrings>());
+    phraseAdder = std::make_shared<RecordingUserPhraseAdder>();
     ui = std::make_unique<MockUI>();
-    controller = std::make_unique<InputController>(
-        keyHandler, ui.get(),
-        std::make_unique<DummyInputControllerLocalizedStrings>());
-    keyHandler->setChineseConversionEnabled(true);
+    controller = std::make_unique<InputController>(lm, nullptr, phraseAdder,
+                                                   ui.get(), TestStrings());
+    controller->setChineseConversionEnabled(true);
+  }
+
+  bool isEmptyShown() const {
+    return ui->lastState.composingBuffer.empty() &&
+           ui->lastState.candidates.empty();
   }
 
   std::shared_ptr<McBopomofoLM> lm;
-  std::shared_ptr<KeyHandler> keyHandler;
+  std::shared_ptr<RecordingUserPhraseAdder> phraseAdder;
   std::unique_ptr<MockUI> ui;
   std::unique_ptr<InputController> controller;
 };
@@ -184,11 +170,9 @@ TEST_F(BugReproTest, EscInSelectingFeatureReturnsToEmpty) {
   controller->handleKey(Key::asciiKey(Key::ESC, false, false));
 
   // It should be back to Empty state.
-  // In InputController, Empty state results in ui->Reset() and currentState_
-  // being Empty. In our MockUI, we check resetCalled.
+  // Leaving for the Empty state calls ui->reset() and then shows nothing.
   EXPECT_TRUE(ui->resetCalled);
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()),
-            nullptr);
+  EXPECT_TRUE(isEmptyShown());
 }
 
 TEST_F(BugReproTest, BackspaceInSelectingFeatureReturnsToEmpty) {
@@ -199,135 +183,7 @@ TEST_F(BugReproTest, BackspaceInSelectingFeatureReturnsToEmpty) {
   controller->handleKey(Key::asciiKey(Key::BACKSPACE, false, false));
 
   EXPECT_TRUE(ui->resetCalled);
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()),
-            nullptr);
-}
-
-TEST_F(BugReproTest, AutoTriggeredAssociatedPhrasesTabExpandsCandidateList) {
-  controller->setStateForTesting(
-      std::make_unique<InputStates::AssociatedPhrases>(
-          std::make_unique<InputStates::Inputting>("", 0), 0, "ㄇㄧㄥˊ", "名",
-          0,
-          std::vector<InputStates::ChoosingCandidate::Candidate>{
-              {"ㄇㄧㄥˊ-ㄗˋ", "名字", "名字"}, {"ㄇㄧㄥˊ-ㄘˊ", "名詞", "名詞"}},
-          true),
-      0);
-
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey(Key::TAB, false, false)));
-
-  auto* associated =
-      dynamic_cast<InputStates::AssociatedPhrases*>(controller->currentState());
-  ASSERT_NE(associated, nullptr);
-  EXPECT_FALSE(associated->autoTriggered);
-  ASSERT_EQ(associated->candidates.size(), 2u);
-  EXPECT_EQ(associated->candidates[0].value, "名字");
-  EXPECT_EQ(associated->candidates[1].value, "名詞");
-}
-
-TEST_F(BugReproTest, AssociatedPhrasesCancelRestoresChoosingCandidateState) {
-  std::vector<InputStates::ChoosingCandidate::Candidate> baseCandidates{
-      {"ㄇㄧㄥˊ", "名", "名"},
-      {"ㄇㄧㄥˊ", "明", "明"},
-  };
-  std::vector<InputStates::ChoosingCandidate::Candidate> associatedCandidates{
-      {"ㄇㄧㄥˊ-ㄘˊ", "名詞", "名詞"},
-  };
-
-  controller->setStateForTesting(
-      std::make_unique<InputStates::AssociatedPhrases>(
-          std::make_unique<InputStates::ChoosingCandidate>("名", 1, 0,
-                                                           baseCandidates),
-          0, "ㄇㄧㄥˊ", "名", 0, associatedCandidates, false),
-      0);
-
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey(Key::ESC, false, false)));
-
-  auto* choosing =
-      dynamic_cast<InputStates::ChoosingCandidate*>(controller->currentState());
-  ASSERT_NE(choosing, nullptr);
-  ASSERT_EQ(choosing->candidates.size(), 2u);
-  EXPECT_EQ(choosing->candidates[0].value, "名");
-  EXPECT_EQ(choosing->candidates[1].value, "明");
-}
-
-TEST_F(BugReproTest,
-       SelectionActionJKMovesCandidateCursorInsteadOfSelectingCandidate) {
-  std::vector<InputStates::ChoosingCandidate::Candidate> candidates{
-      {"ㄇㄧㄥˊ", "名", "名"},
-      {"ㄇㄧㄥˊ", "明", "明"},
-      {"ㄇㄧㄥˊ", "銘", "銘"},
-  };
-
-  controller->setCandidateKeys("asdfghjkl");
-  controller->setSelectionAction("JK");
-  controller->setStateForTesting(
-      std::make_unique<InputStates::ChoosingCandidate>("名", 1, 0, candidates),
-      1);
-
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('j', false, false)));
-  EXPECT_NE(
-      dynamic_cast<InputStates::ChoosingCandidate*>(controller->currentState()),
-      nullptr);
-  EXPECT_EQ(controller->candidateIndex(), 0);
-  EXPECT_TRUE(ui->committedString.empty());
-
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('k', false, false)));
-  EXPECT_NE(
-      dynamic_cast<InputStates::ChoosingCandidate*>(controller->currentState()),
-      nullptr);
-  EXPECT_EQ(controller->candidateIndex(), 1);
-  EXPECT_TRUE(ui->committedString.empty());
-}
-
-TEST_F(BugReproTest,
-       SelectionActionHLMovesCandidateCursorInsteadOfSelectingCandidate) {
-  std::vector<InputStates::ChoosingCandidate::Candidate> candidates{
-      {"ㄇㄧㄥˊ", "名", "名"},
-      {"ㄇㄧㄥˊ", "明", "明"},
-      {"ㄇㄧㄥˊ", "銘", "銘"},
-  };
-
-  controller->setCandidateKeys("asdfghjkl");
-  controller->setSelectionAction("HL");
-  controller->setStateForTesting(
-      std::make_unique<InputStates::ChoosingCandidate>("名", 1, 0, candidates),
-      1);
-
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('h', false, false)));
-  EXPECT_NE(
-      dynamic_cast<InputStates::ChoosingCandidate*>(controller->currentState()),
-      nullptr);
-  EXPECT_EQ(controller->candidateIndex(), 0);
-  EXPECT_TRUE(ui->committedString.empty());
-
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('l', false, false)));
-  EXPECT_NE(
-      dynamic_cast<InputStates::ChoosingCandidate*>(controller->currentState()),
-      nullptr);
-  EXPECT_EQ(controller->candidateIndex(), 1);
-  EXPECT_TRUE(ui->committedString.empty());
-}
-
-TEST_F(BugReproTest, PunctuationWithoutAssociatedPhrasesDoesNotTriggerError) {
-  constexpr char kPunctuationOnlyLm[] = R"(
-# format org.openvanilla.mcbopomofo.sorted
-_punctuation_, ， -1.0
-)";
-
-  lm->loadLanguageModel(kPunctuationOnlyLm, sizeof(kPunctuationOnlyLm));
-  keyHandler->setAssociatedPhrasesEnabled(true);
-
-  InputStates::Empty state;
-  int errorCount = 0;
-  int stateCount = 0;
-
-  EXPECT_TRUE(keyHandler->handle(
-      Key::asciiKey(',', false, false), &state,
-      [&stateCount](std::unique_ptr<InputState>) { stateCount++; },
-      [&errorCount]() { errorCount++; }));
-
-  EXPECT_EQ(errorCount, 0);
-  EXPECT_GE(stateCount, 1);
+  EXPECT_TRUE(isEmptyShown());
 }
 
 class DirectPunctuationTest : public BugReproTest {
@@ -357,31 +213,33 @@ _punctuation_< ， -1.0
   }
 };
 
-TEST_F(DirectPunctuationTest, StandaloneFullWidthPunctuationCommitsImmediately) {
+TEST_F(DirectPunctuationTest,
+       StandaloneFullWidthPunctuationCommitsImmediately) {
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_EQ(ui->committedString, "，");
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()), nullptr);
+  EXPECT_TRUE(isEmptyShown());
 }
 
-TEST_F(DirectPunctuationTest, StandaloneHalfWidthPunctuationCommitsImmediately) {
+TEST_F(DirectPunctuationTest,
+       StandaloneHalfWidthPunctuationCommitsImmediately) {
   controller->setHalfWidthPunctuationEnabled(true);
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_EQ(ui->committedString, ",");
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()), nullptr);
+  EXPECT_TRUE(isEmptyShown());
 }
 
 TEST_F(DirectPunctuationTest, PunctuationCommitsPendingChineseTogether) {
   composeChinese();
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_EQ(ui->committedString, "你，");
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()), nullptr);
+  EXPECT_TRUE(isEmptyShown());
 }
 
 TEST_F(DirectPunctuationTest, SpaceCommitsPendingChineseTogether) {
   composeChinese();
   EXPECT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE, false, false)));
   EXPECT_EQ(ui->committedString, "你 ");
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()), nullptr);
+  EXPECT_TRUE(isEmptyShown());
 }
 
 TEST_F(DirectPunctuationTest, EmptySpacePassesThroughToApplication) {
@@ -423,10 +281,11 @@ TEST_F(DirectPunctuationTest, UnchangedHsuHalfWidthPunctuationPassesToHost) {
   controller->setHalfWidthPunctuationEnabled(true);
   EXPECT_FALSE(controller->handleKey(Key::asciiKey(',', false, false)));
   EXPECT_TRUE(ui->committedString.empty());
-  EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()), nullptr);
+  EXPECT_TRUE(isEmptyShown());
 }
 
-TEST_F(DirectPunctuationTest, HalfWidthPunctuationCommitsPendingChineseTogether) {
+TEST_F(DirectPunctuationTest,
+       HalfWidthPunctuationCommitsPendingChineseTogether) {
   controller->setHalfWidthPunctuationEnabled(true);
   composeChinese();
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
@@ -463,7 +322,8 @@ class ShiftLetterTest : public DirectPunctuationTest {
       std::string data = "# format org.openvanilla.mcbopomofo.sorted\n";
       for (char letter = 'A'; letter <= 'Z'; ++letter) {
         const std::string reading = "_letter_" + std::string(1, letter);
-        data += reading + " " + static_cast<char>(letter + 'a' - 'A') + " 0.0\n";
+        data +=
+            reading + " " + static_cast<char>(letter + 'a' - 'A') + " 0.0\n";
         data += reading + " " + letter + " -1.0\n";
       }
       for (char digit = '0'; digit <= '9'; ++digit) {
@@ -556,7 +416,8 @@ TEST_P(KeyboardLayoutTest, LowercaseSettingCommitsAllLettersFromEmptyState) {
   }
 }
 
-TEST_P(KeyboardLayoutTest, UppercaseSettingCommitsPendingChineseWithAllLetters) {
+TEST_P(KeyboardLayoutTest,
+       UppercaseSettingCommitsPendingChineseWithAllLetters) {
   controller->setPutLowercaseLettersToComposingBuffer(false);
   for (char letter = 'A'; letter <= 'Z'; ++letter) {
     SCOPED_TRACE(letter);
@@ -567,7 +428,8 @@ TEST_P(KeyboardLayoutTest, UppercaseSettingCommitsPendingChineseWithAllLetters) 
   }
 }
 
-TEST_P(KeyboardLayoutTest, LowercaseSettingCommitsPendingChineseWithAllLetters) {
+TEST_P(KeyboardLayoutTest,
+       LowercaseSettingCommitsPendingChineseWithAllLetters) {
   controller->setPutLowercaseLettersToComposingBuffer(true);
   for (char letter = 'A'; letter <= 'Z'; ++letter) {
     SCOPED_TRACE(letter);
@@ -769,7 +631,7 @@ TEST_F(DirectPunctuationTest, EnteringPinyinRemovesOnlyTheUnfinishedReading) {
 
 TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
   const unsigned shortcutKeys[] = {VK_SPACE, VK_RETURN, VK_TAB,
-                                   VK_LEFT, '1', VK_OEM_1};
+                                   VK_LEFT,  '1',       VK_OEM_1};
   for (unsigned vk : shortcutKeys) {
     IPC::KeyEventPayload payload{};
     payload.vk = vk;
@@ -786,30 +648,39 @@ TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
   EXPECT_TRUE(mapIpcKey(payload).ctrlPressed);
 }
 
+TEST_F(DirectPunctuationTest, UnknownCtrlEnterSettingCountsAsDisabled) {
+  controller->setCtrlEnterKeyBehavior(static_cast<KeyHandlerCtrlEnter>(99));
+  composeChinese();
+  EXPECT_FALSE(
+      controller->handleKey(Key::asciiKey(Key::RETURN, false, /*ctrl=*/true)));
+  EXPECT_TRUE(ui->committedString.empty());
+}
 
-// Upstream 7f7ae3a expected these digits to pass through when the buffer is
-// empty. This fork commits unassigned top-row digits itself (see
-// TopRowDigitsCommitFromEmptyState), including when pending Chinese exists, so
-// the digit is consumed exactly once and never reaches the error path.
-TEST_F(BugReproTest, NumberRowCommitsForLayoutsWithoutNumberKeys) {
-  const KeyboardLayout layouts[] = {KeyboardLayout::Hsu, KeyboardLayout::ETen26};
-
-  for (const auto layout : layouts) {
-    keyHandler->setKeyboardLayout(layout);
-
-    for (char digit = '0'; digit <= '9'; ++digit) {
-      InputStates::Inputting state("", 0);
-      int errorCount = 0;
-      int stateCount = 0;
-
-      EXPECT_TRUE(keyHandler->handle(
-          Key::asciiKey(digit), &state,
-          [&stateCount](std::unique_ptr<InputState>) { stateCount++; },
-          [&errorCount]() { errorCount++; }));
-      EXPECT_EQ(errorCount, 0);
-      EXPECT_EQ(stateCount, 1);
-    }
+TEST_F(DirectPunctuationTest, MarkedPhraseReachesTheUserPhraseAdder) {
+  composeChinese();
+  for (char key : std::string("su3")) {
+    ASSERT_TRUE(controller->handleKey(Key::asciiKey(key)));
   }
+  const Key markLeft = Key::namedKey(Key::KeyName::LEFT, /*shiftPressed=*/true);
+  ASSERT_TRUE(controller->handleKey(markLeft));
+  ASSERT_TRUE(controller->handleKey(markLeft));
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
+  EXPECT_EQ(phraseAdder->added, "ㄋㄧˇ-ㄋㄧˇ 你你");
+}
+
+TEST_F(DirectPunctuationTest, CandidateUsageIsSavedUnderANonAsciiPath) {
+  const std::filesystem::path directory =
+      std::filesystem::temp_directory_path() / L"mcbopomofo-usage-測試";
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  controller->setCandidateUsagePath(directory / "candidate-usage.txt");
+  controller->setCandidateUsageOrderEnabled(true);
+  controller->setChooseCandidateUsingSpace(true);
+  composeChinese();
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE)));
+  controller->selectCandidate(0);
+  EXPECT_TRUE(std::filesystem::exists(directory / "candidate-usage.txt"));
+  std::filesystem::remove_all(directory);
 }
 
 int main(int argc, char** argv) {
