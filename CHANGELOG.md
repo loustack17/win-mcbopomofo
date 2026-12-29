@@ -4,7 +4,10 @@
 
 Test build from the `rust` branch.
 
-- Move composing, candidate selection and ordering, Tab cycling, associated phrases, marking, and the Ctrl+Enter output formats to Rust with unchanged typing results.
+- Move composing, candidate selection and ordering, Tab cycling, associated phrases, marking, and the Ctrl+Enter output formats to Rust with unchanged typing results, apart from the fixes below.
+- Choosing an associated phrase after only part of a longer word now enters it. It used to do nothing.
+- Phrases such as 人家 and 便當 are now entered in full. Characters read that way only inside a phrase used to be dropped.
+- Choosing an associated phrase no longer changes the characters around it.
 - Font annotation shows the plain characters when its data files are missing. The composed text used to disappear.
 
 ## 2.0.0-alpha.8

@@ -202,6 +202,19 @@ impl ReadingGrid {
         true
     }
 
+    /// Offers one more word for the reading at `position` alone, unless it has
+    /// one with that value.
+    pub fn add_unigram(&mut self, position: usize, unigram: Unigram) {
+        if let Some(node) = self
+            .spans
+            .get_mut(position)
+            .and_then(|span| span.node_mut(1))
+            && node.unigrams.iter().all(|u| u.value != unigram.value)
+        {
+            node.unigrams.push(unigram);
+        }
+    }
+
     pub fn delete_before_cursor(&mut self, unigrams_of: impl FnMut(&str) -> Vec<Unigram>) -> bool {
         if self.cursor == 0 {
             return false;

@@ -1,5 +1,7 @@
 //! Associated phrases: phrases that continue a word, offered after it.
 
+use std::ops::Range;
+
 use crate::associated_phrases::Phrase;
 use crate::composition::{Composition, Words};
 use crate::dictionary::Dictionary;
@@ -42,19 +44,12 @@ pub fn prefix_before_cursor(composition: &Composition, dictionary: &Dictionary) 
     let Some(position) = cursor.checked_sub(1) else {
         return PrefixSearch::NoWord;
     };
-    let Some((node, found)) = composition.walk().node_at(position) else {
+    let Some(shown) = shown_word_through(composition, position) else {
         return PrefixSearch::NoWord;
     };
-    let characters: Vec<char> = node.value.chars().collect();
-    if characters.len() != node.length {
-        return PrefixSearch::NoWord;
-    }
-    let start = found.end - node.length;
-    let readings = &composition.readings()[start..cursor];
-    (0..readings.len())
-        .find_map(|skipped| {
-            let reading = join_readings(&readings[skipped..]);
-            let value: String = characters[skipped..readings.len()].iter().collect();
+    shown
+        .endings()
+        .find_map(|(reading, value)| {
             let word = Word {
                 reading: &reading,
                 value: &value,
@@ -66,6 +61,40 @@ pub fn prefix_before_cursor(composition: &Composition, dictionary: &Dictionary) 
             })
         })
         .unwrap_or(PrefixSearch::NothingContinues)
+}
+
+/// The shown word up to one of its readings, with a character for each.
+struct ShownWord<'a> {
+    characters: Vec<char>,
+    readings: &'a [String],
+}
+
+impl ShownWord<'_> {
+    /// The reading and value of each of its ends, longest first.
+    fn endings(&self) -> impl Iterator<Item = (String, String)> {
+        (0..self.readings.len()).map(|skipped| {
+            let reading = join_readings(&self.readings[skipped..]);
+            let value = self.characters[skipped..].iter().collect();
+            (reading, value)
+        })
+    }
+}
+
+/// The word shown at `position`, unless it has another number of characters
+/// than of readings.
+fn shown_word_through(composition: &Composition, position: usize) -> Option<ShownWord<'_>> {
+    let (node, found) = composition.walk().node_at(position)?;
+    let mut characters: Vec<char> = node.value.chars().collect();
+    if characters.len() != node.length {
+        return None;
+    }
+    let start = found.end - node.length;
+    let readings = &composition.readings()[start..=position];
+    characters.truncate(readings.len());
+    Some(ShownWord {
+        characters,
+        readings,
+    })
 }
 
 /// The phrases that begin with `prefix`, including it.
@@ -104,40 +133,52 @@ pub fn insert(
     prefix: Word,
     phrase: Word,
 ) {
+    let readings = split_readings(phrase.reading);
+    if phrase.value.chars().count() != readings.len() {
+        return;
+    }
     let end = composition.readings().len();
     let position = if position == end {
         position.saturating_sub(1)
     } else {
         position
     };
-    split_word_at(composition, position);
-    if !composition.override_word(position, prefix.reading, prefix.value) {
-        return;
-    }
-    let Some((node, found)) = composition.walk().node_at(position) else {
+    let Some(typed) = force_prefix(composition, position, prefix) else {
         return;
     };
-    let typed_length = node.length;
-    let mut cursor = found.end;
-    composition.set_cursor(cursor);
-    let readings = split_readings(phrase.reading);
-    if typed_length >= readings.len() {
-        return;
-    }
+    composition.set_cursor(typed.end);
     let characters = phrase.value.chars().map(String::from);
-    for (reading, character) in readings
-        .into_iter()
-        .zip(characters.map(Some).chain(std::iter::repeat(None)))
-        .skip(typed_length)
-    {
-        composition.insert(words, reading);
-        cursor += 1;
-        if let Some(character) = character {
-            composition.override_word(cursor, "", &character);
-        }
-        composition.set_cursor(cursor);
+    for (reading, character) in readings.into_iter().zip(characters).skip(typed.len()) {
+        composition.insert_phrase_reading(words, reading, &character);
     }
-    composition.override_word(position, "", phrase.value);
+    composition.override_word(typed.start, phrase.reading, phrase.value);
+}
+
+/// Splits the word at `position` and forces `prefix` there, returning the
+/// readings it covers, or None when it cannot be forced. A prefix the word
+/// showed stays split when it is not a word of the dictionary.
+fn force_prefix(
+    composition: &mut Composition,
+    position: usize,
+    prefix: Word,
+) -> Option<Range<usize>> {
+    let was_shown = shown_word_through(composition, position).is_some_and(|shown| {
+        shown
+            .endings()
+            .any(|(reading, value)| reading == prefix.reading && value == prefix.value)
+    });
+    split_word_at(composition, position);
+    if was_shown {
+        let start = position + 1 - split_readings(prefix.reading).len();
+        // From its start, so that a repeated word is not taken one reading later.
+        composition.override_word(start, prefix.reading, prefix.value);
+        Some(start..position + 1)
+    } else if composition.override_word(position, prefix.reading, prefix.value) {
+        let (node, found) = composition.walk().node_at(position)?;
+        Some(found.end - node.length..found.end)
+    } else {
+        None
+    }
 }
 
 /// Forces each character of the word at `position` on its own, so that a word
@@ -152,6 +193,6 @@ fn split_word_at(composition: &mut Composition, position: usize) {
     }
     let start = found.end - node.length;
     for (position, character) in (start..).zip(characters) {
-        composition.override_word(position, "", &character);
+        composition.override_character(position, &character);
     }
 }

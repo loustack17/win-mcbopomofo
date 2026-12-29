@@ -30,13 +30,17 @@ fn now() -> Timestamp {
     Timestamp::from_millis(1_657_772_432_000.0)
 }
 
-fn dictionary() -> Dictionary {
-    let mut dictionary = sample_dictionary(MORE_WORDS);
+fn dictionary_with(more_words: &str, phrases: &str) -> Dictionary {
+    let mut dictionary = sample_dictionary(more_words);
     dictionary.load(
         DictionaryFile::AssociatedPhrases,
-        TextSource::Memory(PHRASES.as_bytes()),
+        TextSource::Memory(phrases.as_bytes()),
     );
     dictionary
+}
+
+fn dictionary() -> Dictionary {
+    dictionary_with(MORE_WORDS, PHRASES)
 }
 
 fn words(dictionary: &Dictionary) -> Words<'_> {
@@ -321,6 +325,148 @@ fn a_prefix_that_cannot_be_forced_inserts_nothing() {
 }
 
 #[test]
+fn a_part_of_a_shown_word_that_is_not_a_word_is_completed() {
+    let phrases = "# format org.openvanilla.mcbopomofo.sorted\n高-ㄍㄠ-科-ㄎㄜ-際-ㄐㄧˋ -3\n";
+    let dictionary = dictionary_with("", phrases);
+    let mut composition = typed(&dictionary, "ㄋㄧㄢˊ ㄍㄠ ㄎㄜ ㄐㄧˋ");
+    assert_eq!(text(&composition), "年高科技");
+    composition.set_cursor(3);
+    assert_eq!(
+        completions::prefix_before_cursor(&composition, &dictionary),
+        found(2, "ㄍㄠ-ㄎㄜ", "高科")
+    );
+    let prefix = Word {
+        reading: "ㄍㄠ-ㄎㄜ",
+        value: "高科",
+    };
+    let phrase = Word {
+        reading: "ㄍㄠ-ㄎㄜ-ㄐㄧˋ",
+        value: "高科際",
+    };
+    completions::insert(&mut composition, words(&dictionary), 2, prefix, phrase);
+    // The following "技" is read like "際" and must not turn into it.
+    assert_eq!(text(&composition), "年高科際技");
+    assert_eq!(composition.cursor(), 4);
+    assert_eq!(
+        composition.readings(),
+        ["ㄋㄧㄢˊ", "ㄍㄠ", "ㄎㄜ", "ㄐㄧˋ", "ㄐㄧˋ"]
+    );
+}
+
+#[test]
+fn a_repeated_word_is_completed_where_the_cursor_is() {
+    let dictionary = dictionary_with(
+        "ㄇㄣˋ 悶 -5\nㄇㄣˋㄇㄣˋ 悶悶 -5\nㄅㄨˋ 不 -4\nㄌㄜˋ 樂 -4\n",
+        "# format org.openvanilla.mcbopomofo.sorted\n悶-ㄇㄣˋ-悶-ㄇㄣˋ-不-ㄅㄨˋ-樂-ㄌㄜˋ -3\n",
+    );
+    let prefix = Word {
+        reading: "ㄇㄣˋ-ㄇㄣˋ",
+        value: "悶悶",
+    };
+    let phrase = Word {
+        reading: "ㄇㄣˋ-ㄇㄣˋ-ㄅㄨˋ-ㄌㄜˋ",
+        value: "悶悶不樂",
+    };
+    let mut composition = typed(&dictionary, "ㄇㄣˋ ㄇㄣˋ ㄇㄣˋ ㄇㄣˋ");
+    composition.set_cursor(2);
+    completions::insert(&mut composition, words(&dictionary), 1, prefix, phrase);
+    assert_eq!(text(&composition), "悶悶不樂悶悶");
+    assert_eq!(composition.cursor(), 4);
+}
+
+#[test]
+fn a_reading_only_the_phrase_has_stays_whole_when_the_phrase_is_edited() {
+    let dictionary = dictionary_with(
+        "ㄐㄧ 機 -5\nㄍㄨㄥㄙㄐㄧㄚ˙ㄐㄧ 公司家機 -3\n",
+        "# format org.openvanilla.mcbopomofo.sorted\n公-ㄍㄨㄥ-司-ㄙ-家-ㄐㄧㄚ˙-機-ㄐㄧ -3\n",
+    );
+    let words = words(&dictionary);
+    let prefix = Word {
+        reading: "ㄍㄨㄥ-ㄙ",
+        value: "公司",
+    };
+    let phrase = Word {
+        reading: "ㄍㄨㄥ-ㄙ-ㄐㄧㄚ˙-ㄐㄧ",
+        value: "公司家機",
+    };
+    let mut composition = typed(&dictionary, "ㄍㄨㄥ ㄙ");
+    completions::insert(&mut composition, words, 1, prefix, phrase);
+    assert_eq!(text(&composition), "公司家機");
+    assert_eq!(composition.cursor(), 4);
+
+    composition.set_cursor(3);
+    composition.insert(words, "ㄍㄠ");
+    assert_eq!(text(&composition), "公司家高機");
+    assert!(composition.delete(words, Deletion::BeforeCursor));
+    assert_eq!(text(&composition), "公司家機");
+    composition.set_cursor(1);
+    assert!(composition.delete(words, Deletion::AfterCursor));
+    // Without the phrase, "ㄍㄨㄥ" reads as its most likely word again.
+    assert_eq!(text(&composition), "工家機");
+
+    composition.insert(words, "ㄐㄧㄚ˙");
+    assert_eq!(text(&composition), "工家機");
+}
+
+#[test]
+fn splitting_keeps_a_character_that_only_its_word_reads_that_way() {
+    let dictionary = dictionary_with(
+        "ㄍㄠㄎㄜ 高課 -3\n",
+        "# format org.openvanilla.mcbopomofo.sorted\n高-ㄍㄠ-年-ㄋㄧㄢˊ -3\n",
+    );
+    let prefix = Word {
+        reading: "ㄍㄠ",
+        value: "高",
+    };
+    let phrase = Word {
+        reading: "ㄍㄠ-ㄋㄧㄢˊ",
+        value: "高年",
+    };
+    let mut composition = typed(&dictionary, "ㄍㄠ ㄎㄜ");
+    assert_eq!(text(&composition), "高課");
+    completions::insert(&mut composition, words(&dictionary), 0, prefix, phrase);
+    assert_eq!(text(&composition), "高年課");
+}
+
+#[test]
+fn a_candidate_that_was_not_shown_is_completed_into_one_word() {
+    let dictionary = dictionary();
+    let prefix = Word {
+        reading: "ㄍㄨㄥ",
+        value: "公",
+    };
+    let phrase = Word {
+        reading: "ㄍㄨㄥ-ㄙ",
+        value: "公司",
+    };
+    let mut composition = typed(&dictionary, "ㄍㄠ ㄍㄨㄥ");
+    assert_eq!(text(&composition), "高工");
+    completions::insert(&mut composition, words(&dictionary), 1, prefix, phrase);
+    assert_eq!(text(&composition), "高公司");
+    assert_eq!(composition.walk().nodes().len(), 2);
+}
+
+#[test]
+fn a_phrase_without_a_reading_for_each_character_inserts_nothing() {
+    let dictionary = dictionary();
+    let prefix = Word {
+        reading: "ㄙ",
+        value: "司",
+    };
+    for value in ["司", "司機機"] {
+        let mut composition = typed(&dictionary, "ㄍㄨㄥ ㄙ");
+        let phrase = Word {
+            reading: "ㄙ-ㄐㄧ",
+            value,
+        };
+        completions::insert(&mut composition, words(&dictionary), 1, prefix, phrase);
+        assert_eq!(text(&composition), "公司");
+        assert_eq!(composition.walk().nodes().len(), 1);
+        assert_eq!(composition.cursor(), 2);
+    }
+}
+
+#[test]
 fn the_cursor_in_the_text_counts_bytes() {
     let dictionary = dictionary();
     let mut composition = typed(&dictionary, "ㄍㄠ ㄎㄜ");
@@ -473,6 +619,19 @@ fn the_reading_offering_candidates_depends_on_the_setting() {
         composition.set_cursor(1);
         composition.delete_candidate_reading(words(&dictionary));
         assert_eq!(text(&composition), left);
+    }
+
+    // At either end there is a reading on one side only.
+    for (selects_after_cursor, cursor, left) in [(false, 0, "科"), (true, 2, "高")] {
+        let mut composition = typed(&dictionary, "ㄍㄠ ㄎㄜ");
+        composition.set_selects_after_cursor(selects_after_cursor);
+        composition.set_cursor(cursor);
+        composition.delete_candidate_reading(words(&dictionary));
+        assert_eq!(text(&composition), left);
+
+        composition.delete_candidate_reading(words(&dictionary));
+        composition.delete_candidate_reading(words(&dictionary));
+        assert_eq!(composition.readings(), [] as [String; 0]);
     }
 }
 

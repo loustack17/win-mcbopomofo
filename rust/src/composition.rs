@@ -17,6 +17,9 @@ const REMEMBERED_CHOICES: usize = 500;
 const MEMORY_HALF_LIFE_SECONDS: f64 = 5400.0;
 /// Choosing a word with a score this low is not remembered.
 const UNREMEMBERED_SCORE: f64 = -8.0;
+/// Below every score in the dictionary, for a character that only a phrase reads
+/// that way.
+const PHRASE_ONLY_SCORE: f64 = -100.0;
 
 /// The dictionary as it reads at one moment.
 #[derive(Clone, Copy, Debug)]
@@ -155,12 +158,36 @@ impl Composition {
 
     /// Does nothing when the dictionary has no word for the reading.
     pub fn insert(&mut self, words: Words, reading: &str) {
-        if self
-            .grid
-            .insert_reading(reading, |reading| words.unigrams(reading))
-        {
+        self.insert_reading(reading, |reading| words.unigrams(reading));
+    }
+
+    /// Inserts a reading of a phrase and selects the character it stands for
+    /// there. The dictionary may have no word for the reading alone, but the
+    /// grid needs one for when the phrase is split or partly deleted.
+    pub fn insert_phrase_reading(&mut self, words: Words, reading: &str, character: &str) {
+        let inserted = self.insert_reading(reading, |queried| {
+            let unigrams = words.unigrams(queried);
+            if unigrams.is_empty() && queried == reading {
+                vec![phrase_only_unigram(character)]
+            } else {
+                unigrams
+            }
+        });
+        if inserted && let Some(position) = self.cursor().checked_sub(1) {
+            self.override_character(position, character);
+        }
+    }
+
+    fn insert_reading(
+        &mut self,
+        reading: &str,
+        unigrams_of: impl FnMut(&str) -> Vec<Unigram>,
+    ) -> bool {
+        let inserted = self.grid.insert_reading(reading, unigrams_of);
+        if inserted {
             self.walk = self.grid.walk();
         }
+        inserted
     }
 
     /// Inserts a reading and selects `value` for the reading before the cursor.
@@ -182,6 +209,14 @@ impl Composition {
         overridden
     }
 
+    /// Forces `character` for the reading at `position` on its own, even when
+    /// the dictionary reads it that way only inside a word.
+    pub fn override_character(&mut self, position: usize, character: &str) {
+        self.grid
+            .add_unigram(position, phrase_only_unigram(character));
+        self.override_word(position, "", character);
+    }
+
     pub fn delete(&mut self, words: Words, deletion: Deletion) -> bool {
         let unigrams_of = |reading: &str| words.unigrams(reading);
         let deleted = match deletion {
@@ -196,12 +231,8 @@ impl Composition {
 
     /// Deletes the reading whose candidates are offered.
     pub fn delete_candidate_reading(&mut self, words: Words) {
-        let deletion = if self.selects_after_cursor {
-            Deletion::AfterCursor
-        } else {
-            Deletion::BeforeCursor
-        };
-        self.delete(words, deletion);
+        self.set_cursor(self.candidate_position(self.cursor()));
+        self.delete(words, Deletion::AfterCursor);
     }
 
     /// Moves the cursor so that the reading before it is the one whose
@@ -334,6 +365,14 @@ impl Composition {
             .node_at(position)
             .is_some_and(|(node, _)| node.reading == reading);
         typed_as_reading && self.grid.candidates_at(position).len() > 1
+    }
+}
+
+fn phrase_only_unigram(character: &str) -> Unigram {
+    Unigram {
+        value: character.to_owned(),
+        score: PHRASE_ONLY_SCORE,
+        raw_value: String::new(),
     }
 }
 
