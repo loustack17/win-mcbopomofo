@@ -246,7 +246,7 @@ s-s 丙 -4
                 unigram("MACRO@", -8.0, "MACRO@"),
             ]
         );
-        assert!(dictionary.unigrams("n", now).is_empty());
+        assert_eq!(dictionary.unigrams("n", now), [] as [Unigram; 0]);
         assert!(dictionary.has_unigrams("n", now));
     }
 

@@ -185,7 +185,7 @@ mod tests {
             let table = table(&sorted.join(line_break));
             for key in &keys {
                 assert_eq!(rows(&table, &format!("{key} ")), [format!("{key} v")]);
-                assert!(rows(&table, &format!("{key}a ")).is_empty());
+                assert_eq!(rows(&table, &format!("{key}a ")), [] as [&str; 0]);
             }
         }
     }
@@ -196,7 +196,7 @@ mod tests {
             let table = table(&["a", "ab", "abc"].join(line_break));
             assert_eq!(rows(&table, "ab"), ["ab", "abc"]);
             assert_eq!(rows(&table, "abc"), ["abc"]);
-            assert!(rows(&table, "abcd").is_empty());
+            assert_eq!(rows(&table, "abcd"), [] as [&str; 0]);
         }
     }
 
