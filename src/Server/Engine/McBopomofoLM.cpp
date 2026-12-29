@@ -32,7 +32,7 @@
 namespace McBopomofo {
 
 using Converter = std::function<std::string(const std::string&)>;
-using Unigrams = std::vector<Formosa::Gramambular2::LanguageModel::Unigram>;
+using Unigrams = std::vector<McBopomofoLM::Unigram>;
 
 static std::string ToString(McbUtf8Slice text) {
   return {text.data, text.length};
@@ -98,8 +98,8 @@ Unigrams McBopomofoLM::getUnigrams(const std::string& key) {
   mcb_dictionary_unigrams(dictionary_.get(), ToSlice(key),
                           {[](void* context, McbUtf8Slice value, double score,
                               McbUtf8Slice rawValue) {
-                             static_cast<Unigrams*>(context)->emplace_back(
-                                 ToString(value), score, ToString(rawValue));
+                             static_cast<Unigrams*>(context)->push_back(
+                                 {ToString(value), score, ToString(rawValue)});
                            },
                            &unigrams});
   return unigrams;

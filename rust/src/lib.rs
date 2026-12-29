@@ -14,5 +14,10 @@ mod numbers;
 mod phrase_table;
 mod pinyin;
 mod reading;
+mod reading_grid;
 mod syllable;
+#[cfg(test)]
+mod test_language_model;
+mod user_override;
 mod user_phrases;
+mod walk;

@@ -35,7 +35,7 @@ namespace NumberInputHelper {
 
 std::vector<std::string> FillCandidatesWithNumber(
     std::string number,
-    std::shared_ptr<Formosa::Gramambular2::LanguageModel> languageModel) {
+    std::shared_ptr<McBopomofoLM> languageModel) {
   std::vector<std::string> candidates;
   mcb_number_candidates(ToSlice(number), AppendTo(candidates));
   if (candidates.empty()) {
@@ -50,9 +50,9 @@ std::vector<std::string> FillCandidatesWithNumber(
   if (languageModel && languageModel->hasUnigrams(key)) {
     auto unigrams = languageModel->getUnigrams(key);
     for (const auto& unigram : unigrams) {
-      if (std::find(candidates.begin(), candidates.end(), unigram.value()) ==
+      if (std::find(candidates.begin(), candidates.end(), unigram.value) ==
           candidates.end()) {
-        candidates.push_back(unigram.value());
+        candidates.push_back(unigram.value);
       }
     }
   }

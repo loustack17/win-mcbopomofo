@@ -48,6 +48,13 @@ _punctuation_< ， 0.0
 ㄐㄧㄣ-ㄊㄧㄢ MACRO@UNKNOWN -8
 )";
 
+constexpr char kHomophones[] = R"(
+# format org.openvanilla.mcbopomofo.sorted
+ㄋㄧˇ 你 -1.0
+ㄋㄧˇ 妳 -2.0
+ㄐㄧㄣ 今 -1.0
+)";
+
 constexpr char kNiHao[] = "su3cl3";
 constexpr char kJinTian[] = "rup wu0 ";
 
@@ -167,6 +174,31 @@ TEST_F(MigratedFeaturesTest, LeavingHanyuPinyinRestoresBopomofoTyping) {
   auto* inputting = dynamic_cast<InputStates::Inputting*>(state_.get());
   ASSERT_NE(inputting, nullptr);
   EXPECT_EQ(inputting->composingBuffer, "你");
+}
+
+TEST_F(MigratedFeaturesTest, ASelectedCandidateIsSuggestedInTheSameContext) {
+  keyHandler_ = makeKeyHandler(kHomophones);
+  enter("rup su3");
+  press(Key::namedKey(Key::KeyName::DOWN));
+  auto* choosing = dynamic_cast<InputStates::ChoosingCandidate*>(state_.get());
+  ASSERT_NE(choosing, nullptr);
+  ASSERT_EQ(choosing->candidates.size(), 2u);
+  const auto other = choosing->candidates[1];
+  keyHandler_->candidateSelected(
+      other, choosing->originalCursor,
+      [this](std::unique_ptr<InputState> next) { state_ = std::move(next); });
+  press(Key::asciiKey(Key::RETURN));
+  auto* committing = dynamic_cast<InputStates::Committing*>(state_.get());
+  ASSERT_NE(committing, nullptr);
+  EXPECT_EQ(committing->text, "今妳");
+
+  const auto composed = [this](const std::string& keys) {
+    enter(keys);
+    auto* inputting = dynamic_cast<InputStates::Inputting*>(state_.get());
+    return inputting != nullptr ? inputting->composingBuffer : "";
+  };
+  EXPECT_EQ(composed("rup su3"), "今妳");
+  EXPECT_EQ(composed("su3"), "你");
 }
 
 }  // namespace

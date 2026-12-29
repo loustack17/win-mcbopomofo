@@ -22,7 +22,7 @@ using Unigrams = std::vector<std::pair<std::string, double>>;
 Unigrams Lookup(McBopomofoLM& lm, const std::string& reading) {
   Unigrams result;
   for (const auto& unigram : lm.getUnigrams(reading)) {
-    result.emplace_back(unigram.value(), unigram.score());
+    result.emplace_back(unigram.value, unigram.score);
   }
   return result;
 }

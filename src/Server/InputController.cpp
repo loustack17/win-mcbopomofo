@@ -406,7 +406,7 @@ void InputController::setDataDirectory(const std::filesystem::path& dataDir) {
     FCITX_MCBOPOMOFO_INFO()
         << "OpenCC initialized successfully from " << openccPath.string();
 
-    auto lm = std::dynamic_pointer_cast<McBopomofoLM>(keyHandler_->getLM());
+    auto lm = keyHandler_->getLM();
     if (lm) {
       lm->setExternalConverter([this](const std::string& input) {
         if (openccConverter_) {

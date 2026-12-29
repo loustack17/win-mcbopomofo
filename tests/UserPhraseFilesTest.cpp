@@ -42,7 +42,7 @@ class UserPhraseFilesTest : public ::testing::Test {
 std::vector<std::string> Values(McBopomofoLM& lm, const std::string& reading) {
   std::vector<std::string> values;
   for (const auto& unigram : lm.getUnigrams(reading)) {
-    values.push_back(unigram.value());
+    values.push_back(unigram.value);
   }
   return values;
 }

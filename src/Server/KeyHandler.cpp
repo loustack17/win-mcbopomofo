@@ -35,7 +35,6 @@
 #include "Big5Utils/Big5Utils.h"
 #include "IcuTransformInputHelper.h"
 #include "LanguageModelLoader.h"
-#include "McBopomofoLM.h"
 #include "NumberInputHelper.h"
 #include "RustCore.h"
 #include "UTF8Helper.h"
@@ -63,7 +62,7 @@ constexpr double kObservedOverrideHalfLife = 5400.0;  // 1.5 hr.
 constexpr double kNoOverrideThreshold = -8.0;
 
 static bool MarkedPhraseExists(
-    const std::shared_ptr<Formosa::Gramambular2::LanguageModel>& lm,
+    const std::shared_ptr<McBopomofoLM>& lm,
     const std::string& reading, const std::string& value) {
   if (!lm->hasUnigrams(reading)) {
     return false;
@@ -72,7 +71,7 @@ static bool MarkedPhraseExists(
   auto unigrams = lm->getUnigrams(reading);
   return std::any_of(
       unigrams.begin(), unigrams.end(),
-      [&value](const auto& unigram) { return unigram.value() == value; });
+      [&value](const auto& unigram) { return unigram.value == value; });
 }
 
 static double GetEpochNowInSeconds() {
@@ -84,7 +83,7 @@ static double GetEpochNowInSeconds() {
 }
 
 KeyHandler::KeyHandler(
-    std::shared_ptr<Formosa::Gramambular2::LanguageModel> languageModel,
+    std::shared_ptr<McBopomofoLM> languageModel,
     std::shared_ptr<VariantAnnotator> variantAnnotator,
     std::shared_ptr<UserPhraseAdder> userPhraseAdder,
     std::unique_ptr<LocalizedStrings> localizedStrings)
@@ -102,13 +101,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
     auto seq = std::make_unique<InputStates::StateSequence>();
     seq->push_back(std::make_unique<InputStates::Empty>());
     seq->push_back(std::make_unique<InputStates::SelectingFeature>(
-        [this](std::string input) {
-          auto* lm = dynamic_cast<McBopomofoLM*>(this->lm_.get());
-          if (lm != nullptr) {
-            return lm->convertMacro(input);
-          }
-          return input;
-        }));
+        [this](std::string input) { return lm_->convertMacro(input); }));
     stateCallback(std::move(seq));
     reset();
     return true;
@@ -163,11 +156,10 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
           latestWalk_, actualCandidateCursorIndex(), GetEpochNowInSeconds());
 
       if (!suggestion.empty()) {
-        Formosa::Gramambular2::ReadingGrid::Node::OverrideType t =
+        ReadingGrid::OverrideType t =
             suggestion.forceHighScoreOverride
-                ? Formosa::Gramambular2::ReadingGrid::Node::OverrideType::
-                      kOverrideValueWithHighScore
-                : Formosa::Gramambular2::ReadingGrid::Node::OverrideType::
+                ? ReadingGrid::OverrideType::kOverrideValueWithHighScore
+                : ReadingGrid::OverrideType::
                       kOverrideValueWithScoreFromTopUnigram;
         grid_.overrideCandidate(actualCandidateCursorIndex(),
                                 suggestion.candidate, t);
@@ -466,9 +458,9 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
         auto selected = std::max_element(
             unigrams.begin(), unigrams.end(),
             [](const auto& lhs, const auto& rhs) {
-              return lhs.score() < rhs.score();
+              return lhs.score < rhs.score;
             });
-        return selected != unigrams.end() && selected->value() == chrStr;
+        return selected != unigrams.end() && selected->value == chrStr;
       };
       unigram = std::string(kHalfWidthPunctuationKeyPrefix) +
                 KeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
@@ -652,13 +644,7 @@ bool KeyHandler::candidatePanelPunctuationMaybeEntered(
 
   if (key.ascii == '`') {
     auto newState = std::make_unique<InputStates::SelectingFeature>(
-        [this](std::string input) {
-          auto* lm = dynamic_cast<McBopomofoLM*>(this->lm_.get());
-          if (lm != nullptr) {
-            return lm->convertMacro(input);
-          }
-          return input;
-        });
+        [this](std::string input) { return lm_->convertMacro(input); });
     stateCallback(std::move(newState));
     return true;
   }
@@ -791,7 +777,7 @@ void KeyHandler::excludePhrase(const std::string& reading,
 void KeyHandler::reset() {
   reading_.clear();
   grid_.clear();
-  latestWalk_ = Formosa::Gramambular2::ReadingGrid::WalkResult();
+  latestWalk_ = Walk();
 }
 
 #pragma region Settings
@@ -865,9 +851,7 @@ void KeyHandler::setBopomofoFontAnnotationSupportEnabled(bool enabled) {
 
 void KeyHandler::setChineseConversionEnabled(bool enabled) {
   chineseConversionEnabled_ = enabled;
-  if (auto* lm = dynamic_cast<McBopomofoLM*>(this->lm_.get())) {
-    lm->setExternalConverterEnabled(enabled);
-  }
+  lm_->setExternalConverterEnabled(enabled);
 }
 
 #pragma endregion Settings
@@ -892,7 +876,7 @@ bool KeyHandler::handleAssociatedPhrases(InputStates::Inputting* state,
 
     size_t endCursorIndex = 0;
     auto nodePtrIt = latestWalk_.findNodeAt(prefixCursorIndex, &endCursorIndex);
-    if (nodePtrIt == latestWalk_.nodes.cend() || endCursorIndex == 0) {
+    if (nodePtrIt == latestWalk_.nodes().cend() || endCursorIndex == 0) {
       // Shouldn't happen.
       errorCallback();
       return true;
@@ -900,9 +884,9 @@ bool KeyHandler::handleAssociatedPhrases(InputStates::Inputting* state,
 
     // Validate that the value's codepoint count is the same as the number
     // of readings. This is a strict requirement for the associated phrases.
-    std::vector<std::string> codepoints = Split((*nodePtrIt)->value());
+    std::vector<std::string> codepoints = Split(nodePtrIt->value);
     std::vector<std::string> readings =
-        AssociatedPhrasesV2::SplitReadings((*nodePtrIt)->reading());
+        AssociatedPhrasesV2::SplitReadings(nodePtrIt->reading);
     if (codepoints.size() != readings.size()) {
       errorCallback();
       return true;
@@ -993,7 +977,7 @@ bool KeyHandler::handleTabKey(bool isShiftPressed,
                               McBopomofo::InputState* state,
                               const StateCallback& stateCallback,
                               const ErrorCallback& errorCallback) {
-  if (reading_.isEmpty() && latestWalk_.nodes.empty()) {
+  if (reading_.isEmpty() && latestWalk_.nodes().empty()) {
     return false;
   }
 
@@ -1017,15 +1001,15 @@ bool KeyHandler::handleTabKey(bool isShiftPressed,
   }
 
   auto nodeIter = latestWalk_.findNodeAt(actualCandidateCursorIndex());
-  if (nodeIter == latestWalk_.nodes.cend()) {
+  if (nodeIter == latestWalk_.nodes().cend()) {
     // Shouldn't happen.
     errorCallback();
     return true;
   }
-  const Formosa::Gramambular2::ReadingGrid::NodePtr& currentNode = *nodeIter;
+  const Walk::Node& currentNode = *nodeIter;
 
   size_t currentIndex = 0;
-  if (!currentNode->isOverridden()) {
+  if (!currentNode.isOverridden) {
     // If the user never selects a candidate for the node, we start from the
     // first candidate, so the user has a chance to use the unigram with two or
     // more characters when type the tab key for the first time.
@@ -1033,8 +1017,8 @@ bool KeyHandler::handleTabKey(bool isShiftPressed,
     // In other words, if a user type two BPMF readings, but the score of seeing
     // them as two unigrams is higher than a phrase with two characters, the
     // user can just use the longer phrase by typing the tab key.
-    if (candidates[0].reading == currentNode->reading() &&
-        candidates[0].value == currentNode->value()) {
+    if (candidates[0].reading == currentNode.reading &&
+        candidates[0].value == currentNode.value) {
       // If the first candidate is the value of the current node, we use next
       // one.
       if (isShiftPressed) {
@@ -1045,8 +1029,8 @@ bool KeyHandler::handleTabKey(bool isShiftPressed,
     }
   } else {
     for (const auto& candidate : candidates) {
-      if (candidate.reading == currentNode->reading() &&
-          candidate.value == currentNode->value()) {
+      if (candidate.reading == currentNode.reading &&
+          candidate.value == currentNode.value) {
         if (isShiftPressed) {
           currentIndex == 0 ? currentIndex = candidates.size() - 1
                             : currentIndex--;
@@ -1183,10 +1167,8 @@ bool KeyHandler::handlePunctuation(const std::string& punctuationUnigramKey,
     size_t actualPrefixCursorIndex =
         prefixCursorIndex > 0 ? prefixCursorIndex - 1 : 0;
     auto nodeIter = latestWalk_.findNodeAt(actualPrefixCursorIndex);
-    if (nodeIter != latestWalk_.nodes.cend()) {
-      const Formosa::Gramambular2::ReadingGrid::NodePtr& currentNode =
-          *nodeIter;
-      if (currentNode->reading() == punctuationUnigramKey) {
+    if (nodeIter != latestWalk_.nodes().cend()) {
+      if (nodeIter->reading == punctuationUnigramKey) {
         auto candidates = grid_.candidatesAt(actualPrefixCursorIndex);
         if (candidates.size() > 1) {
           if (selectPhraseAfterCursorAsCandidate_) {
@@ -1412,10 +1394,10 @@ bool KeyHandler::handleIcuTransformInput(
 
 std::string KeyHandler::getHTMLRubyText() {
   std::string composed;
-  for (const auto& node : latestWalk_.nodes) {
-    std::string key = node->reading();
+  for (const auto& node : latestWalk_.nodes()) {
+    std::string key = node.reading;
     std::replace(key.begin(), key.end(), kJoinSeparator[0], kSpaceSeparator[0]);
-    std::string value = node->value();
+    std::string value = node.value;
 
     // If a key starts with underscore, it is usually for a punctuation or a
     // symbol but not a Bopomofo reading, so we just ignore such case.
@@ -1433,9 +1415,9 @@ std::string KeyHandler::getHTMLRubyText() {
 
 std::string KeyHandler::getHanyuPinyin() {
   std::string composed;
-  for (const auto& node : latestWalk_.nodes) {
-    std::string key = node->reading();
-    std::string value = node->value();
+  for (const auto& node : latestWalk_.nodes()) {
+    std::string key = node.reading;
+    std::string value = node.value;
 
     // If a key starts with underscore, it is usually for a punctuation or a
     // symbol but not a Bopomofo reading, so we just ignore such case.
@@ -1450,13 +1432,13 @@ std::string KeyHandler::getHanyuPinyin() {
 
 std::string KeyHandler::getTaiwanBraille(BrailleNotation notation) {
   std::string composed;
-  for (const auto& node : latestWalk_.nodes) {
-    std::string text = node->reading();
+  for (const auto& node : latestWalk_.nodes()) {
+    std::string text = node.reading;
 
     // Punctuation and symbols use private unigram keys; convert their surface
     // value instead of the synthetic reading key.
     if (text.rfind(std::string("_"), 0) == 0) {
-      text = node->value();
+      text = node.value;
     } else {
       text.erase(std::remove(text.begin(), text.end(), kJoinSeparator[0]),
                  text.end());
@@ -1493,20 +1475,20 @@ KeyHandler::ComposedString KeyHandler::getComposedString(size_t builderCursor) {
   bool annotationsHasVariants = false;
   bool annotationsHasPUAs = false;
 
-  for (const auto& node : latestWalk_.nodes) {
-    std::string value = node->value();
+  for (const auto& node : latestWalk_.nodes()) {
+    std::string value = node.value;
     size_t composedValueLength = value.length();
 
     bool hasAnnotationsInCurrentNode = false;
     VariantAnnotator::CombinedResult bopomofoAnnotation;
     if (bopomofoFontAnnotationSupportEnabled_ && variantAnnotator_ != nullptr) {
       size_t valueCodePointCount = CodePointCount(value);
-      if (valueCodePointCount != node->spanningLength()) {
+      if (valueCodePointCount != node.length) {
         composed += value;
       } else {
         std::vector<std::string> characters = Split(value);
         std::vector<std::string> readings =
-            AssociatedPhrasesV2::SplitReadings(node->reading());
+            AssociatedPhrasesV2::SplitReadings(node.reading);
 
         // Let's be safe and check the invariant once again.
         if (characters.size() != readings.size()) {
@@ -1531,7 +1513,7 @@ KeyHandler::ComposedString KeyHandler::getComposedString(size_t builderCursor) {
     if (runningCursor == builderCursor) {
       continue;
     }
-    size_t readingLength = node->spanningLength();
+    size_t readingLength = node.length;
 
     // Simple case: if the running cursor is behind, add the spanning length.
     if (runningCursor + readingLength <= builderCursor) {
@@ -1573,11 +1555,9 @@ KeyHandler::ComposedString KeyHandler::getComposedString(size_t builderCursor) {
       // builderCursor. It is also guaranteed to be less than the size of the
       // builder's readings for the same reason: runningCursor would have
       // already caught up.
-      const std::string& prevReading = grid_.readings()[builderCursor - 1];
-      const std::string& nextReading = grid_.readings()[builderCursor];
-
-      tooltip =
-          localizedStrings_->cursorIsBetweenSyllables(prevReading, nextReading);
+      const std::vector<std::string> readings = grid_.readings();
+      tooltip = localizedStrings_->cursorIsBetweenSyllables(
+          readings[builderCursor - 1], readings[builderCursor]);
     }
   }
 
@@ -1629,7 +1609,7 @@ KeyHandler::buildChoosingCandidateState(InputStates::NotEmpty* nonEmptyState,
   std::vector<InputStates::ChoosingCandidate::Candidate> stateCandidates;
 
   struct Ranked {
-    const Formosa::Gramambular2::ReadingGrid::Candidate* candidate;
+    const ReadingGrid::Candidate* candidate;
     size_t length;
     size_t weight;
   };
@@ -1684,7 +1664,8 @@ std::unique_ptr<InputStates::Marking> KeyHandler::buildMarkingState(
   std::string tail = to.tail;
 
   // Collect the readings.
-  auto readingBegin = grid_.readings().begin();
+  const std::vector<std::string> gridReadings = grid_.readings();
+  auto readingBegin = gridReadings.begin();
   std::vector<std::string> readings(
       readingBegin + static_cast<ptrdiff_t>(fromIndex),
       readingBegin + static_cast<ptrdiff_t>(toIndex));
@@ -1728,15 +1709,10 @@ KeyHandler::buildAssociatedPhrasesState(
     size_t prefixCursorIndex, std::string prefixCombinedReading,
     std::string prefixValue, size_t selectedCandidateIndex,
     bool autoTriggered) {
-  McBopomofoLM* lm = dynamic_cast<McBopomofoLM*>(lm_.get());
-  if (lm == nullptr) {
-    return nullptr;
-  }
-
   std::vector<std::string> splitReadings =
       AssociatedPhrasesV2::SplitReadings(prefixCombinedReading);
   std::vector<AssociatedPhrasesV2::Phrase> phrases =
-      lm->findAssociatedPhrasesV2(prefixValue, splitReadings);
+      lm_->findAssociatedPhrasesV2(prefixValue, splitReadings);
 
   if (!phrases.empty()) {
     std::vector<InputStates::ChoosingCandidate::Candidate> cs;
@@ -1766,15 +1742,10 @@ KeyHandler::buildAssociatedPhrasesStateFromCandidateChoosingState(
 std::unique_ptr<InputStates::AssociatedPhrasesPlain>
 KeyHandler::buildAssociatedPhrasesPlainState(const std::string& reading,
                                              const std::string& value) {
-  McBopomofoLM* lm = dynamic_cast<McBopomofoLM*>(lm_.get());
-  if (lm == nullptr) {
-    return nullptr;
-  }
-
   std::vector<std::string> splitReadings =
       AssociatedPhrasesV2::SplitReadings(reading);
   std::vector<McBopomofo::AssociatedPhrasesV2::Phrase> phrases =
-      lm->findAssociatedPhrasesV2(value, splitReadings);
+      lm_->findAssociatedPhrasesV2(value, splitReadings);
   if (phrases.empty()) {
     return nullptr;
   }
@@ -1857,17 +1828,10 @@ void KeyHandler::pinNode(
     size_t originalCursor,
     const InputStates::ChoosingCandidate::Candidate& candidate,
     bool useMoveCursorAfterSelectionSetting) {
-  // Since WalkResult makes references to the current nodes, we must make a
-  // copy of the walk that *has a copy* of the current nodes to capture the
-  // current state. ReadingGrid::overrideCandidate() changes the state, and
-  // so having a simple copy of latestWalk_ (auto prevWalk = latestWalk_;)
-  // is NOT enough.
-  Formosa::Gramambular2::ReadingGrid::WalkResult prevWalk =
-      latestWalk_.copyWithFixedNodes();
+  const Walk prevWalk = latestWalk_;
 
   size_t actualCursor = actualCandidateCursorIndex();
-  Formosa::Gramambular2::ReadingGrid::Candidate gridCandidate(
-      candidate.reading, candidate.value, "");
+  ReadingGrid::Candidate gridCandidate{candidate.reading, candidate.value, ""};
   if (!grid_.overrideCandidate(actualCursor, gridCandidate)) {
     return;
   }
@@ -1877,19 +1841,16 @@ void KeyHandler::pinNode(
   // Update the user override model if warranted.
   size_t accumulatedCursor = 0;
   auto nodeIter = latestWalk_.findNodeAt(actualCursor, &accumulatedCursor);
-  if (nodeIter == latestWalk_.nodes.cend()) {
+  if (nodeIter == latestWalk_.nodes().cend()) {
     return;
   }
-  const Formosa::Gramambular2::ReadingGrid::NodePtr& currentNode = *nodeIter;
 
-  if (currentNode != nullptr &&
-      currentNode->currentUnigram().score() > kNoOverrideThreshold) {
+  if (nodeIter->score > kNoOverrideThreshold) {
     userOverrideModel_.observe(prevWalk, latestWalk_, actualCursor,
                                GetEpochNowInSeconds());
   }
 
-  if (currentNode != nullptr && useMoveCursorAfterSelectionSetting &&
-      moveCursorAfterSelection_) {
+  if (useMoveCursorAfterSelectionSetting && moveCursorAfterSelection_) {
     grid_.setCursor(accumulatedCursor);
   } else {
     grid_.setCursor(originalCursor);
@@ -1918,7 +1879,7 @@ void KeyHandler::pinNodeWithAssociatedPhrase(
       latestWalk_.findNodeAt(actualPrefixCursorIndex, &accumulatedCursor);
 
   // Should not happen. The end location must be >= the node's spanning length.
-  if (accumulatedCursor < (*nodeIter)->spanningLength()) {
+  if (accumulatedCursor < nodeIter->length) {
     return;
   }
 
@@ -1928,10 +1889,10 @@ void KeyHandler::pinNodeWithAssociatedPhrase(
   // do the override, the nodes that represent A and D may not carry the same
   // values after the next walk, since the underlying reading is now a-bcef-d
   // and that does not necessary guarantee that A and D will be there.
-  std::vector<std::string> originalNodeValues = Split((*nodeIter)->value());
-  if (originalNodeValues.size() == (*nodeIter)->spanningLength()) {
+  std::vector<std::string> originalNodeValues = Split(nodeIter->value);
+  if (originalNodeValues.size() == nodeIter->length) {
     // Only performs this if the condition is satisfied.
-    size_t overrideIndex = accumulatedCursor - (*nodeIter)->spanningLength();
+    size_t overrideIndex = accumulatedCursor - nodeIter->length;
     for (const auto& value : originalNodeValues) {
       grid_.overrideCandidate(overrideIndex, value);
       ++overrideIndex;
@@ -1941,8 +1902,7 @@ void KeyHandler::pinNodeWithAssociatedPhrase(
   // Now, we override the prefix candidate again. This provides us with
   // information for how many more we need to fill in to complete the
   // associated phrase.
-  Formosa::Gramambular2::ReadingGrid::Candidate prefixCandidate{
-      prefixReading, prefixValue, ""};
+  ReadingGrid::Candidate prefixCandidate{prefixReading, prefixValue, ""};
   if (!grid_.overrideCandidate(actualPrefixCursorIndex, prefixCandidate)) {
     return;
   }
@@ -1960,7 +1920,7 @@ void KeyHandler::pinNodeWithAssociatedPhrase(
   std::vector<std::string> associatedPhraseValues =
       McBopomofo::Split(associatedPhraseValue);
 
-  size_t nodeSpanningLength = (*nodeIter)->spanningLength();
+  size_t nodeSpanningLength = nodeIter->length;
   std::vector<std::string> splitReadings =
       AssociatedPhrasesV2::SplitReadings(associatedPhraseReading);
   size_t splitReadingsSize = splitReadings.size();

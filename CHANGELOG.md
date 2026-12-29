@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.7
+
+Test build from the `rust` branch.
+
+- Move the reading grid, the path walk, and the user override model to Rust with unchanged typing results.
+- When an associated phrase cannot be applied, the words selected before stay on the screen.
+
 ## 2.0.0-alpha.6
 
 Test build from the `rust` branch.

@@ -19,7 +19,10 @@ use crate::numbers;
 use crate::phrase_table::TextSource;
 use crate::pinyin;
 use crate::reading::Reading;
+use crate::reading_grid::{Candidate, OverrideKind, ReadingGrid};
 use crate::syllable::Syllable;
+use crate::user_override::UserOverrideModel;
+use crate::walk::{Walk, WalkedNode};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -528,5 +531,260 @@ pub unsafe extern "C" fn mcb_annotator_annotate(
     AnnotationFlags {
         has_variant_selector: annotation.has_variant_selector,
         has_pua: annotation.has_pua,
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct CandidateReceiver {
+    receive: unsafe extern "C" fn(
+        context: *mut c_void,
+        reading: Utf8Slice,
+        value: Utf8Slice,
+        raw_value: Utf8Slice,
+    ),
+    context: *mut c_void,
+}
+
+impl CandidateReceiver {
+    fn send(self, candidate: &Candidate) {
+        let reading = Utf8Slice::new(candidate.reading);
+        let value = Utf8Slice::new(candidate.value);
+        let raw_value = Utf8Slice::new(candidate.raw_value);
+        // SAFETY: Only C callers bound by the module contract build receivers.
+        unsafe { (self.receive)(self.context, reading, value, raw_value) };
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiWalkedNode {
+    reading: Utf8Slice,
+    value: Utf8Slice,
+    score: f64,
+    length: usize,
+    is_overridden: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct WalkedNodeReceiver {
+    receive: unsafe extern "C" fn(context: *mut c_void, node: FfiWalkedNode),
+    context: *mut c_void,
+}
+
+impl WalkedNodeReceiver {
+    fn send(self, node: &WalkedNode) {
+        let node = FfiWalkedNode {
+            reading: Utf8Slice::new(&node.reading),
+            value: Utf8Slice::new(&node.value),
+            score: node.score,
+            length: node.length,
+            is_overridden: node.is_overridden,
+        };
+        // SAFETY: Only C callers bound by the module contract build receivers.
+        unsafe { (self.receive)(self.context, node) };
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FfiNodePosition {
+    found: bool,
+    index: usize,
+    end: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub enum FfiSuggestion {
+    None,
+    WithHighScore,
+    WithTopScore,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mcb_grid_new() -> *mut ReadingGrid {
+    Box::into_raw(Box::default())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_free(grid: *mut ReadingGrid) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(grid) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_clear(grid: *mut ReadingGrid) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *grid }.clear();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_length(grid: *const ReadingGrid) -> usize {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &*grid }.readings().len()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_cursor(grid: *const ReadingGrid) -> usize {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &*grid }.cursor()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_set_cursor(grid: *mut ReadingGrid, cursor: usize) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *grid }.set_cursor(cursor);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_insert_reading(
+    grid: *mut ReadingGrid,
+    dictionary: *const Dictionary,
+    reading: Utf8Slice,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let (grid, dictionary, reading) = unsafe { (&mut *grid, &*dictionary, reading.as_str()) };
+    reading.is_some_and(|reading| grid.insert_reading(reading, lookup_in(dictionary)))
+}
+
+fn lookup_in(dictionary: &Dictionary) -> impl Fn(&str) -> Vec<Unigram> {
+    |reading| dictionary.unigrams(reading, Timestamp::now)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_delete_before_cursor(
+    grid: *mut ReadingGrid,
+    dictionary: *const Dictionary,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let (grid, dictionary) = unsafe { (&mut *grid, &*dictionary) };
+    grid.delete_before_cursor(lookup_in(dictionary))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_delete_after_cursor(
+    grid: *mut ReadingGrid,
+    dictionary: *const Dictionary,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let (grid, dictionary) = unsafe { (&mut *grid, &*dictionary) };
+    grid.delete_after_cursor(lookup_in(dictionary))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_readings(grid: *const ReadingGrid, receiver: TextReceiver) {
+    // SAFETY: The caller upholds the module contract.
+    for reading in unsafe { &*grid }.readings() {
+        receiver.send(reading);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_candidates(
+    grid: *const ReadingGrid,
+    position: usize,
+    receiver: CandidateReceiver,
+) {
+    // SAFETY: The caller upholds the module contract.
+    for candidate in unsafe { &*grid }.candidates_at(position) {
+        receiver.send(&candidate);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_override(
+    grid: *mut ReadingGrid,
+    position: usize,
+    reading: Utf8Slice,
+    value: Utf8Slice,
+    kind: OverrideKind,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let (grid, reading, value) = unsafe { (&mut *grid, reading.as_str(), value.as_str()) };
+    reading
+        .zip(value)
+        .is_some_and(|(reading, value)| grid.override_candidate(position, reading, value, kind))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_grid_walk(grid: *const ReadingGrid) -> *mut Walk {
+    // SAFETY: The caller upholds the module contract.
+    Box::into_raw(Box::new(unsafe { &*grid }.walk()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_walk_free(walk: *mut Walk) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(walk) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_walk_nodes(walk: *const Walk, receiver: WalkedNodeReceiver) {
+    // SAFETY: The caller upholds the module contract.
+    for node in unsafe { &*walk }.nodes() {
+        receiver.send(node);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_walk_find_node(walk: *const Walk, cursor: usize) -> FfiNodePosition {
+    // SAFETY: The caller upholds the module contract.
+    let position = unsafe { &*walk }.find_node_at(cursor);
+    position.map_or_else(FfiNodePosition::default, |position| FfiNodePosition {
+        found: true,
+        index: position.index,
+        end: position.end,
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mcb_user_override_new(
+    capacity: usize,
+    half_life_seconds: f64,
+) -> *mut UserOverrideModel {
+    Box::into_raw(Box::new(UserOverrideModel::new(
+        capacity,
+        half_life_seconds,
+    )))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_user_override_free(model: *mut UserOverrideModel) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(model) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_user_override_observe(
+    model: *mut UserOverrideModel,
+    walk_before: *const Walk,
+    walk_after: *const Walk,
+    cursor: usize,
+    timestamp: f64,
+) {
+    // SAFETY: The caller upholds the module contract.
+    let (model, before, after) = unsafe { (&mut *model, &*walk_before, &*walk_after) };
+    model.observe(before, after, cursor, timestamp);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_user_override_suggest(
+    model: *const UserOverrideModel,
+    walk: *const Walk,
+    cursor: usize,
+    timestamp: f64,
+    value: TextReceiver,
+) -> FfiSuggestion {
+    // SAFETY: The caller upholds the module contract.
+    let (model, walk) = unsafe { (&*model, &*walk) };
+    let Some(suggestion) = model.suggest(walk, cursor, timestamp) else {
+        return FfiSuggestion::None;
+    };
+    value.send(suggestion.value);
+    match suggestion.kind {
+        OverrideKind::WithHighScore => FfiSuggestion::WithHighScore,
+        OverrideKind::WithTopScore => FfiSuggestion::WithTopScore,
     }
 }

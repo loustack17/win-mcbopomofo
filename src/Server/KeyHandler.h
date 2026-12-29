@@ -35,9 +35,8 @@
 #include "InputMode.h"
 #include "InputState.h"
 #include "Key.h"
-#include "UserOverrideModel.h"
-#include "gramambular2/language_model.h"
-#include "gramambular2/reading_grid.h"
+#include "McBopomofoLM.h"
+#include "ReadingGrid.h"
 
 namespace McBopomofo {
 
@@ -75,7 +74,7 @@ enum class BrailleNotation { Unicode, Ascii };
 class KeyHandler {
  public:
   explicit KeyHandler(
-      std::shared_ptr<Formosa::Gramambular2::LanguageModel> languageModel,
+      std::shared_ptr<McBopomofoLM> languageModel,
       std::shared_ptr<VariantAnnotator> variantAnnotator,
       std::shared_ptr<UserPhraseAdder> userPhraseAdder,
       std::unique_ptr<LocalizedStrings> localizedStrings);
@@ -167,9 +166,7 @@ class KeyHandler {
 
   void setChineseConversionEnabled(bool enabled);
   bool chineseConversionEnabled() const { return chineseConversionEnabled_; }
-  std::shared_ptr<Formosa::Gramambular2::LanguageModel> getLM() const {
-    return lm_;
-  }
+  std::shared_ptr<McBopomofoLM> getLM() const { return lm_; }
 
   size_t actualCandidateCursorIndex();
   size_t computeActualCandidateCursorIndex(size_t index);
@@ -244,16 +241,16 @@ class KeyHandler {
 
   void walk();
 
-  std::shared_ptr<Formosa::Gramambular2::LanguageModel> lm_;
+  std::shared_ptr<McBopomofoLM> lm_;
   std::shared_ptr<VariantAnnotator> variantAnnotator_;
-  Formosa::Gramambular2::ReadingGrid grid_;
+  ReadingGrid grid_;
   std::shared_ptr<UserPhraseAdder> userPhraseAdder_;
   std::unique_ptr<LocalizedStrings> localizedStrings_;
 
   UserOverrideModel userOverrideModel_;
   CandidateUsage candidateUsage_;
   BopomofoReading reading_;
-  Formosa::Gramambular2::ReadingGrid::WalkResult latestWalk_;
+  Walk latestWalk_;
   DictionaryServices dictionaryServices_;
 
   McBopomofo::InputMode inputMode_ = McBopomofo::InputMode::McBopomofo;

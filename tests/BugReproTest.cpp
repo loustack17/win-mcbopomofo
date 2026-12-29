@@ -637,11 +637,11 @@ TEST_F(ShiftLetterTest, LiteralDigitsIgnoreUserPhrasesAndConverters) {
     ASSERT_TRUE(lm->hasUnigrams(literal));
     const auto unigrams = lm->getUnigrams(literal);
     ASSERT_EQ(unigrams.size(), 1u);
-    EXPECT_EQ(unigrams[0].value(), literal);
+    EXPECT_EQ(unigrams[0].value, literal);
   }
   EXPECT_TRUE(lm->hasUnigrams(" "));
   ASSERT_EQ(lm->getUnigrams(" ").size(), 1u);
-  EXPECT_EQ(lm->getUnigrams(" ")[0].value(), " ");
+  EXPECT_EQ(lm->getUnigrams(" ")[0].value, " ");
   EXPECT_FALSE(lm->hasUnigrams("01"));
   EXPECT_TRUE(lm->getUnigrams("01").empty());
 }

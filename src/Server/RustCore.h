@@ -151,6 +151,80 @@ void mcb_reading_syllable(const void* reading, McbTextReceiver receiver);
 // The syllables of the reading are joined by '-'.
 void mcb_bopomofo_to_pinyin(McbUtf8Slice reading, McbTextReceiver receiver);
 
+// Receives one candidate of a reading, only valid during the call.
+struct McbCandidateReceiver {
+  void (*receive)(void* context, McbUtf8Slice reading, McbUtf8Slice value,
+                  McbUtf8Slice rawValue);
+  void* context;
+};
+
+enum McbOverrideKind {
+  kMcbOverrideWithHighScore,
+  kMcbOverrideWithTopScore,
+};
+
+// Positions and cursors count readings.
+void* mcb_grid_new();
+void mcb_grid_free(void* grid);
+void mcb_grid_clear(void* grid);
+size_t mcb_grid_length(const void* grid);
+size_t mcb_grid_cursor(const void* grid);
+// A cursor beyond the end moves to the end.
+void mcb_grid_set_cursor(void* grid, size_t cursor);
+bool mcb_grid_insert_reading(void* grid, const void* dictionary,
+                             McbUtf8Slice reading);
+bool mcb_grid_delete_before_cursor(void* grid, const void* dictionary);
+bool mcb_grid_delete_after_cursor(void* grid, const void* dictionary);
+// Calls the receiver once for each reading.
+void mcb_grid_readings(const void* grid, McbTextReceiver receiver);
+void mcb_grid_candidates(const void* grid, size_t position,
+                         McbCandidateReceiver receiver);
+// An empty reading matches any node.
+bool mcb_grid_override(void* grid, size_t position, McbUtf8Slice reading,
+                       McbUtf8Slice value, McbOverrideKind kind);
+
+// A walk is a snapshot, which later changes of the grid do not affect.
+void* mcb_grid_walk(const void* grid);
+void mcb_walk_free(void* walk);
+
+struct McbWalkedNode {
+  McbUtf8Slice reading;
+  McbUtf8Slice value;
+  double score;
+  size_t length;
+  bool isOverridden;
+};
+
+struct McbWalkedNodeReceiver {
+  void (*receive)(void* context, McbWalkedNode node);
+  void* context;
+};
+
+void mcb_walk_nodes(const void* walk, McbWalkedNodeReceiver receiver);
+
+struct McbNodePosition {
+  bool found;
+  size_t index;
+  size_t end;  // The cursor position right after the node.
+};
+
+McbNodePosition mcb_walk_find_node(const void* walk, size_t cursor);
+
+enum McbSuggestion {
+  kMcbNoSuggestion,
+  kMcbSuggestWithHighScore,
+  kMcbSuggestWithTopScore,
+};
+
+void* mcb_user_override_new(size_t capacity, double halfLifeSeconds);
+void mcb_user_override_free(void* model);
+void mcb_user_override_observe(void* model, const void* walkBefore,
+                               const void* walkAfter, size_t cursor,
+                               double timestamp);
+McbSuggestion mcb_user_override_suggest(const void* model, const void* walk,
+                                        size_t cursor, double timestamp,
+                                        McbTextReceiver value);
+
 }  // extern "C"
 
 namespace McBopomofo {
