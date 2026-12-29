@@ -144,10 +144,10 @@ TEST_F(MigratedFeaturesTest, NumberInputStopsAt21Digits) {
 }
 
 TEST_F(MigratedFeaturesTest, DictionaryMacrosAreExpandedOrHidden) {
+  // Typing expands the macro, and the year may change meanwhile.
+  const std::string yearBefore = CurrentRocYear();
   enter(kJinTian);
   press(Key::namedKey(Key::KeyName::HOME));
-  // The year may change while the candidates are produced.
-  const std::string yearBefore = CurrentRocYear();
   const Values offered = values();
   const std::string yearAfter = CurrentRocYear();
   ASSERT_EQ(offered.size(), 3u);

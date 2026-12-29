@@ -107,9 +107,9 @@ int main() {
   Expect("commit", Press(VK_RETURN).commitString, "你好");
 
   // The dictionary entry MACRO@DATE_TODAY_MEDIUM_ROC is expanded in Rust.
-  Expect("macro word", Type("rup wu0 ").composingBuffer, "今天");
-  // The year may change while the candidates are produced.
+  // Typing expands the macro, and the year may change meanwhile.
   const std::string yearBefore = CurrentRocYear();
+  Expect("macro word", Type("rup wu0 ").composingBuffer, "今天");
   const std::vector<std::string> candidates = Press(VK_DOWN).candidates;
   const std::string yearAfter = CurrentRocYear();
   bool hasRocDate = false;
