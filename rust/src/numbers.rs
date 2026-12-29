@@ -248,6 +248,7 @@ mod tests {
     fn chinese_numbers() {
         for (number, lower, upper) in [
             ("0000", "〇", "零"),
+            ("0000.0", "〇", "零"),
             ("0001", "一", "壹"),
             ("0011", "一十一", "壹拾壹"),
             ("1234", "一千二百三十四", "壹仟貳佰參拾肆"),
@@ -266,6 +267,7 @@ mod tests {
     fn roman_numerals_are_offered_from_1_to_3999() {
         assert_eq!(candidates("1994")[2..5], ["MCMXCIV", "ⅯⅭⅯⅩⅭⅣ", "ⅿⅽⅿⅹⅽⅳ"]);
         assert_eq!(candidates("12")[2..5], ["XII", "Ⅻ", "ⅻ"]);
+        assert_eq!(candidates("1990")[2..5], ["MCMXC", "ⅯⅭⅯⅩⅭ", "ⅿⅽⅿⅹⅽ"]);
         assert_eq!(candidates("3999")[2], "MMMCMXCIX");
         for number in ["0", "4000", "1.5", "99999999999999999999"] {
             assert_eq!(candidates(number).len(), 3, "{number}");
@@ -277,6 +279,7 @@ mod tests {
         for (number, expected) in [
             ("0001", "〡單位"),
             ("0010", "〸單位"),
+            ("1.5", "〡〥\n單位"),
             ("1234", "〡二〣〤\n千單位"),
             ("1234.5", "〡二〣〤〥\n千單位"),
             ("50000", "〥万單位"),

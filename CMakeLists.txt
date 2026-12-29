@@ -93,6 +93,16 @@ target_include_directories(CandidateUsageTest PRIVATE
 target_link_libraries(CandidateUsageTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
 add_test(NAME CandidateUsageTest COMMAND CandidateUsageTest)
 
+add_executable(MigratedFeaturesTest tests/MigratedFeaturesTest.cpp)
+target_include_directories(MigratedFeaturesTest PRIVATE
+    ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
+target_link_libraries(MigratedFeaturesTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
+add_test(NAME MigratedFeaturesTest COMMAND MigratedFeaturesTest)
+
+# Needs an installed server, so it is not registered with CTest.
+add_executable(InstalledSmokeTest tests/InstalledSmokeTest.cpp)
+target_link_libraries(InstalledSmokeTest PRIVATE Common)
+
 add_executable(IpcTest tests/IpcTest.cpp)
 target_include_directories(IpcTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
 target_link_libraries(IpcTest PRIVATE Common gtest_main)

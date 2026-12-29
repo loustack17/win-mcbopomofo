@@ -75,6 +75,37 @@ jobs:
       - name: Build MSI Installer
         run: .\build_msi.ps1
 
+      - name: Smoke Test Installed Build
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = (Resolve-Path "dist/Win-McBopomofo-$env:RELEASE_VERSION-Installer.msi").Path
+          function Invoke-Msi([string]$action) {
+            # Start-Process -Wait would also wait for the server that the installer starts.
+            $log = "$env:RUNNER_TEMP\msi.log"
+            $process = Start-Process msiexec.exe -ArgumentList $action, "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -PassThru
+            $null = $process.Handle
+            if (-not $process.WaitForExit(240000)) { throw "msiexec $action timed out" }
+            if ($process.ExitCode -notin 0, 3010) {
+              Get-Content $log -Tail 80
+              throw "msiexec $action failed with $($process.ExitCode)"
+            }
+          }
+          Invoke-Msi '/i'
+          try {
+            $server = (Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 'Win-McBopomofo-Server').Trim('"')
+            # Exits at once if the installer's instance is already running.
+            Start-Process $server
+            build/bin/Debug/InstalledSmokeTest.exe
+            if ($LASTEXITCODE -ne 0) { throw "Smoke test failed with exit code $LASTEXITCODE" }
+          } finally {
+            Stop-Process -Name McBopomofoServer_x64 -Force -ErrorAction SilentlyContinue
+            Invoke-Msi '/x'
+          }
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
         with:

@@ -441,6 +441,71 @@ mod tests {
         }
     }
 
+    /// Expected values are the output of the original C++ converter. The rows
+    /// cover every symbol of its tables.
+    #[test]
+    fn every_symbol_in_both_notations() {
+        for (text, unicode, ascii) in [
+            (
+                "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ",
+                "⠕⠄⠏⠄⠍⠄⠟⠄⠙⠄⠋⠄⠝⠄⠉⠄⠅⠄⠇⠄⠗⠄⠅⠄⠚⠄⠑⠄⠁⠱⠄⠃⠱⠄⠊⠱⠄⠛⠱⠄⠓⠱⠄⠚⠱⠄⠑⠱⠄",
+                "o'p'm'q'd'f'n'c'k'l'r'k'j'e'a:'b:'i:'g:'h:'j:'e:'",
+            ),
+            ("ㄧㄨㄩ", "⠡⠄⠌⠄⠳⠄", "*'/'|'"),
+            (
+                "ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ",
+                "⠜⠄⠣⠄⠮⠄⠢⠄⠺⠄⠴⠄⠩⠄⠷⠄⠧⠄⠥⠄⠭⠄⠵⠄⠱⠄",
+                ">'<'!'5'w'0'%'('v'u'x'z':'",
+            ),
+            (
+                "ㄧㄚㄧㄛㄧㄝㄧㄞㄧㄠㄧㄡㄧㄢㄧㄣㄧㄤㄧㄥ",
+                "⠾⠄⠴⠄⠬⠄⠢⠄⠪⠄⠎⠄⠞⠄⠹⠄⠨⠄⠽⠄",
+                ")'0'+'5'{'s't'?'.'y'",
+            ),
+            (
+                "ㄨㄚㄨㄛㄨㄞㄨㄟㄨㄢㄨㄣㄨㄤㄨㄥ",
+                "⠔⠄⠒⠄⠶⠄⠫⠄⠻⠄⠿⠄⠸⠄⠯⠄",
+                "9'3'7'$'}'='_'&'",
+            ),
+            ("ㄩㄝㄩㄢㄩㄣㄩㄥ", "⠦⠄⠘⠄⠲⠄⠖⠄", "8'~'4'6'"),
+            (
+                "ㄇㄚㄇㄚˊㄇㄚˇㄇㄚˋㄇㄚ˙",
+                "⠍⠜⠄⠍⠜⠂⠍⠜⠈⠍⠜⠐⠍⠜⠁",
+                "m>'m>1m>`m>\"m>a",
+            ),
+            ("0123456789", "⠼⠴⠂⠆⠒⠲⠢⠖⠶⠦⠔", "#0123456789"),
+            ("1.5%2°C", "⠼⠂⠨⠢⠈⠴⠆⠘⠨⠡ ⠰⠠⠉", "#1.5`%2~.* ;,c"),
+            (
+                "abcdefghijklmnopqrstuvwxyz",
+                "⠁⠃⠉⠙⠑⠋⠛⠓⠊⠚⠅⠇⠍⠝⠕⠏⠟⠗⠎⠞⠥⠧⠺⠭⠽⠵",
+                "abcdefghijklmnopqrstuvwxyz",
+            ),
+            (
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                "⠠⠁⠠⠃⠠⠉⠠⠙⠠⠑⠠⠋⠠⠛⠠⠓⠠⠊⠠⠚⠠⠅⠠⠇⠠⠍⠠⠝⠠⠕⠠⠏⠠⠟⠠⠗⠠⠎⠠⠞⠠⠥⠠⠧⠠⠺⠠⠭⠠⠽⠠⠵",
+                ",a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z",
+            ),
+            (
+                ".,;'?!:-*‘’“”()[]",
+                " ⠲⠂⠒⠄⠦⠖⠒⠤⠔⠠⠦⠴⠄⠦⠴⠶⠶⠠⠶⠶⠄",
+                " .,;'?!:-*8080()[]",
+            ),
+            (
+                "a.,;'?!:-*‘’“”()[]",
+                "⠁⠲⠂⠒⠄⠦⠖⠒⠤⠔⠠⠦⠴⠄⠦⠴⠶⠶⠠⠶⠶⠄",
+                "a.,;'?!:-*8080()[]",
+            ),
+            (
+                "。·，；、？！：╴—﹏…※◎「」『』（）〔〕｛｝",
+                "⠤⠤⠆⠰⠠⠕⠇⠒⠒⠰⠰⠐⠂⠠⠤⠐⠐⠐⠈⠼⠪⠕⠰⠤⠤⠆⠰⠤⠰⠤⠤⠆⠤⠆⠪⠕⠯⠽⠦⠴",
+                "-.2;,?l33|---~'''`#{o;--28800{o``(``).(.)",
+            ),
+        ] {
+            assert_eq!(encode(text, Unicode), unicode, "{text}");
+            assert_eq!(encode(text, Ascii), ascii, "{text}");
+        }
+    }
+
     #[test]
     fn different_kinds_of_text_are_separated() {
         for (text, braille) in [
@@ -449,6 +514,11 @@ mod tests {
             ("Abcㄊㄞˊ", "⠠⠁⠃⠉ ⠋⠺⠂"),
             ("ㄊㄞˊ1234", "⠋⠺⠂ ⠼⠂⠆⠒⠲"),
             ("ㄉㄧˋ1", "⠙⠡⠐ ⠼⠂"),
+            ("ㄊㄞˊ   ㄨㄢ", "⠋⠺⠂ ⠻⠄"),
+            (" ㄅㄚ ", "⠕⠜⠄"),
+            ("123+456=579", "⠼⠂⠆⠒ +⠼⠲⠢⠖ =⠼⠢⠶⠔"),
+            ("123 abc ㄊㄞˊ", "⠼⠂⠆⠒ ⠁⠃⠉ ⠋⠺⠂"),
+            ("1a2b3", "⠼⠂ ⠁ ⠼⠆ ⠃ ⠼⠒"),
         ] {
             assert_eq!(encode(text, Unicode), braille);
         }
@@ -456,12 +526,7 @@ mod tests {
 
     #[test]
     fn ascii_notation() {
-        for (text, braille) in [
-            ("ㄊㄞˊ", "fw1"),
-            ("Ab3", ",ab #3"),
-            ("abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz"),
-            ("AbC", ",ab,c"),
-        ] {
+        for (text, braille) in [("ㄊㄞˊ", "fw1"), ("Ab3", ",ab #3"), ("AbC", ",ab,c")] {
             assert_eq!(encode(text, Ascii), braille);
         }
     }
@@ -495,7 +560,10 @@ mod tests {
 
     #[test]
     fn invalid_syllables_are_rejected() {
-        for text in ["", "  ", "ABC", "ㄓB", "ㄓㄨ1", "ㄅㄆ", "ㄧㄅ", "ㄧㄦ", "ˊ"] {
+        for text in [
+            "", "  ", "ABC", "ㄓB", "ㄓㄨ1", "ㄅㄆ", "ㄧㄅ", "ㄧㄧ", "ㄚㄚ", "ㄚㄧ", "ㄧㄜ",
+            "ㄧㄦ", "ㄨㄝ", "ㄩㄚ", "ㄚˊˇ", "ˊ",
+        ] {
             let whole = Syllable::parse(text).is_some_and(|(_, rest)| rest.is_empty());
             assert!(!whole, "{text}");
         }

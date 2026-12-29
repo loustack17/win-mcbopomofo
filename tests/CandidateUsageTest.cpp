@@ -1,5 +1,3 @@
-#include "CandidateUsage.h"
-
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -8,43 +6,12 @@
 #include <string>
 #include <vector>
 
-#include "KeyHandler.h"
-#include "LanguageModelLoader.h"
-#include "McBopomofoLM.h"
-#include "ParselessPhraseDB.h"
+#include "CandidateUsage.h"
+#include "KeyHandlerTestFixture.h"
 
 using namespace McBopomofo;
 
 namespace {
-
-class TestLocalizedStrings : public LocalizedStrings {
- public:
-  std::string cursorIsBetweenSyllables(const std::string&,
-                                       const std::string&) override {
-    return "";
-  }
-  std::string bopomofoFontAnnotationModeTooltip(bool, bool) override {
-    return "";
-  }
-  std::string syllablesRequired(size_t) override { return ""; }
-  std::string syllablesMaximum(size_t) override { return ""; }
-  std::string phraseAlreadyExists() override { return ""; }
-  std::string pressEnterToAddThePhrase() override { return ""; }
-  std::string markedWithSyllablesAndStatus(const std::string&,
-                                           const std::string&,
-                                           const std::string&) override {
-    return "";
-  }
-  std::string markingNotAvailableInFontAnnotationMode() override { return ""; }
-};
-
-class TestUserPhraseAdder : public UserPhraseAdder {
- public:
-  void addUserPhrase(const std::string_view&,
-                     const std::string_view&) override {}
-  void removeUserPhrase(const std::string_view&,
-                        const std::string_view&) override {}
-};
 
 constexpr char kModel[] = R"(
 # format org.openvanilla.mcbopomofo.sorted
@@ -56,7 +23,7 @@ constexpr char kModel[] = R"(
 ㄕˋ-ㄕˊ 適時 -2.0
 )";
 
-class CandidateUsageTest : public ::testing::Test {
+class CandidateUsageTest : public KeyHandlerTest {
  protected:
   void SetUp() override {
     directory_ =
@@ -64,71 +31,38 @@ class CandidateUsageTest : public ::testing::Test {
     std::filesystem::remove_all(directory_);
     std::filesystem::create_directories(directory_);
     path_ = directory_ / "candidate-usage.txt";
-    keyHandler_ = makeKeyHandler();
+    keyHandler_ = makeUsageKeyHandler();
   }
 
   void TearDown() override { std::filesystem::remove_all(directory_); }
 
-  std::unique_ptr<KeyHandler> makeKeyHandler() {
-    auto lm = std::make_shared<McBopomofoLM>();
-    lm->loadLanguageModel(
-        std::make_unique<ParselessPhraseDB>(kModel, sizeof(kModel)));
-    auto handler = std::make_unique<KeyHandler>(
-        lm, nullptr, std::make_shared<TestUserPhraseAdder>(),
-        std::make_unique<TestLocalizedStrings>());
+  std::unique_ptr<KeyHandler> makeUsageKeyHandler() {
+    auto handler = makeKeyHandler(kModel);
     handler->setCandidateUsagePath(path_);
     handler->setCandidateUsageOrderEnabled(true);
     return handler;
   }
 
-  // Types with the standard layout and leaves the cursor at the first reading.
+  // Leaves the cursor at the first reading.
   void type(const std::string& keys) {
-    keyHandler_->reset();
-    state_ = std::make_unique<InputStates::Empty>();
-    for (char c : keys) {
-      press(Key::asciiKey(c));
-    }
+    enter(keys);
     press(Key::namedKey(Key::KeyName::HOME));
-  }
-
-  void press(const Key& key) {
-    keyHandler_->handle(
-        key, state_.get(),
-        [this](std::unique_ptr<InputState> next) { state_ = std::move(next); },
-        []() {});
-  }
-
-  std::vector<InputStates::ChoosingCandidate::Candidate> candidates() {
-    auto* state = dynamic_cast<InputStates::NotEmpty*>(state_.get());
-    return keyHandler_->buildChoosingCandidateState(state, 0)->candidates;
-  }
-
-  std::vector<std::string> values() {
-    std::vector<std::string> result;
-    for (const auto& candidate : candidates()) {
-      result.push_back(candidate.value);
-    }
-    return result;
   }
 
   void select(const std::string& keys, const std::string& value) {
     type(keys);
     for (const auto& candidate : candidates()) {
       if (candidate.value == value) {
-        keyHandler_->candidateSelected(
-            candidate, 0, [](std::unique_ptr<InputState>) {});
+        keyHandler_->candidateSelected(candidate, 0,
+                                       [](std::unique_ptr<InputState>) {});
         return;
       }
     }
     FAIL() << "Candidate not found: " << value;
   }
 
-  using Values = std::vector<std::string>;
-
   std::filesystem::path directory_;
   std::filesystem::path path_;
-  std::unique_ptr<KeyHandler> keyHandler_;
-  std::unique_ptr<InputState> state_;
 };
 
 constexpr char kShi4[] = "g4";
@@ -163,7 +97,7 @@ TEST_F(CandidateUsageTest, ReordersOnlyWithinTheSameLength) {
 
 TEST_F(CandidateUsageTest, CountsSurviveRestart) {
   for (int i = 0; i < 2; ++i) select(kShi4, "市");
-  keyHandler_ = makeKeyHandler();
+  keyHandler_ = makeUsageKeyHandler();
   type(kShi4);
   EXPECT_EQ(values(), (Values{"市", "是", "事"}));
 }

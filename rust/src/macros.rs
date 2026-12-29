@@ -198,10 +198,9 @@ fn sexagenary(year: i32, first: &[&str; 10], second: &[&str; 12]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::BTreeSet;
 
-    const DAYS: [&str; 3] = ["YESTERDAY", "TODAY", "TOMORROW"];
-    const YEARS: [&str; 3] = ["LAST", "THIS", "NEXT"];
+    use super::*;
 
     /// Monday, 15 June 2026, 11:30 UTC: the same date from UTC-11 to UTC+12.
     const NOW: Timestamp = Timestamp::from_millis(1_781_523_000_000.0);
@@ -213,42 +212,64 @@ mod tests {
     }
 
     #[test]
-    fn every_macro_expands() {
-        for day in DAYS {
-            for kind in [
-                "_SHORT",
-                "_MEDIUM",
-                "_MEDIUM_ROC",
-                "_MEDIUM_CHINESE",
-                "_MEDIUM_JAPANESE",
-                "_WEEKDAY",
-                "2_WEEKDAY",
-                "_WEEKDAY_SHORT",
-                "_WEEKDAY_JAPANESE",
-            ] {
-                assert_ne!(expanded(&format!("DATE_{day}{kind}")), "");
+    fn every_macro_of_the_shipped_dictionary_expands() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/data.txt");
+        let dictionary = std::fs::read_to_string(path).unwrap();
+        let macros: BTreeSet<&str> = dictionary
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(1))
+            .filter(|value| value.starts_with(PREFIX))
+            .collect();
+        assert_eq!(macros.len(), 49);
+        for name in macros {
+            let result = Macro::parse(name)
+                .unwrap_or_else(|| panic!("unknown macro {name}"))
+                .expand(NOW);
+            assert_ne!(result, "", "{name}");
+            if name.contains("_YEAR_") {
+                assert!(
+                    result.len() > "年".len() && result.ends_with('年'),
+                    "{name}"
+                );
+            }
+            // Dates come without a time, and times without a date.
+            if name.contains("DATE_") {
+                assert!(!result.contains(':'), "{name}: {result}");
+            }
+            if name.contains("TIME_NOW") {
+                assert!(
+                    result.contains(':') && !result.contains(['月', '/']),
+                    "{name}: {result}"
+                );
             }
         }
-        for year in YEARS {
-            for kind in [
-                "PLAIN",
-                "PLAIN_WITH_ERA",
-                "ROC",
-                "JAPANESE",
-                "GANZHI",
-                "CHINESE_ZODIAC",
-            ] {
-                let result = expanded(&format!("{year}_YEAR_{kind}"));
-                assert!(result.len() > "年".len() && result.ends_with('年'));
-            }
-        }
-        for name in [
-            "TIME_NOW_SHORT",
-            "TIME_NOW_MEDIUM",
-            "TIMEZONE_STANDARD",
-            "TIMEZONE_GENERIC_SHORT",
+        assert_ne!(
+            expanded("TIMEZONE_STANDARD"),
+            expanded("TIMEZONE_GENERIC_SHORT")
+        );
+    }
+
+    /// Only the numbers and lunar months are compared: the rest of a pattern
+    /// may differ between the ICU versions of Linux and Windows.
+    #[test]
+    fn dates_of_the_given_moment() {
+        for (day, date, short, lunar_month) in [
+            ("YESTERDAY", "6月14日", "6/14", "四月"),
+            ("TODAY", "6月15日", "6/15", "五月"),
+            ("TOMORROW", "6月16日", "6/16", "五月"),
         ] {
-            assert_ne!(expanded(name), "");
+            for (kind, parts) in [
+                ("SHORT", ["2026", short]),
+                ("MEDIUM", ["2026年", date]),
+                ("MEDIUM_ROC", ["民國115年", date]),
+                ("MEDIUM_JAPANESE", ["令和8年", date]),
+                ("MEDIUM_CHINESE", ["年", lunar_month]),
+            ] {
+                let result = expanded(&format!("DATE_{day}_{kind}"));
+                for part in parts {
+                    assert!(result.contains(part), "{day}_{kind}: {result}");
+                }
+            }
         }
     }
 
