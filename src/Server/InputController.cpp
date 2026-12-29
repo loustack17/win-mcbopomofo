@@ -973,7 +973,9 @@ void InputController::setInputMode(InputMode mode) {
 }
 
 void InputController::setKeyboardLayout(KeyboardLayout layout) {
-  keyHandler_->setKeyboardLayout(layout);
+  if (auto state = keyHandler_->setKeyboardLayout(layout)) {
+    enterNewState_(std::move(currentState_), std::move(state));
+  }
 }
 
 void InputController::setSelectPhraseAfterCursorAsCandidate(bool flag) {

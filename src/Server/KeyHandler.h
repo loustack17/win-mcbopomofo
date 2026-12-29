@@ -143,7 +143,9 @@ class KeyHandler {
 
   McBopomofo::InputMode inputMode();
   void setInputMode(McBopomofo::InputMode mode);
-  void setKeyboardLayout(KeyboardLayout layout);
+  // Returns the state to enter when the change discards an unfinished reading,
+  // or null.
+  std::unique_ptr<InputState> setKeyboardLayout(KeyboardLayout layout);
   void setSelectPhraseAfterCursorAsCandidate(bool flag);
   void setMoveCursorAfterSelection(bool flag);
   void setPutLowercaseLettersToComposingBuffer(bool flag);
@@ -224,6 +226,8 @@ class KeyHandler {
   std::string getHTMLRubyText();
   std::string getHanyuPinyin();
   std::string getTaiwanBraille(BrailleNotation notation);
+
+  std::unique_ptr<InputState> buildStateWithoutReading();
 
   std::unique_ptr<InputStates::Marking> buildMarkingState(
       size_t beginCursorIndex);

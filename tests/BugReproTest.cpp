@@ -752,6 +752,21 @@ INSTANTIATE_TEST_SUITE_P(
       return std::string(KeyboardLayoutName(info.param));
     });
 
+TEST_F(DirectPunctuationTest, EnteringPinyinRemovesOnlyTheUnfinishedReading) {
+  controller->handleKey(Key::asciiKey('s'));
+  ASSERT_EQ(ui->lastState.composingBuffer, "ㄋ");
+  controller->setKeyboardLayout(KeyboardLayout::HanyuPinyin);
+  EXPECT_EQ(ui->lastState.composingBuffer, "");
+
+  controller->setKeyboardLayout(KeyboardLayout::Standard);
+  composeChinese();
+  controller->handleKey(Key::asciiKey('s'));
+  ASSERT_EQ(ui->lastState.composingBuffer, "你ㄋ");
+  controller->setKeyboardLayout(KeyboardLayout::HanyuPinyin);
+  EXPECT_EQ(ui->lastState.composingBuffer, "你");
+  EXPECT_TRUE(ui->committedString.empty());
+}
+
 TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
   const unsigned shortcutKeys[] = {VK_SPACE, VK_RETURN, VK_TAB,
                                    VK_LEFT, '1', VK_OEM_1};

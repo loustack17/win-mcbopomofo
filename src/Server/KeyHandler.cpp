@@ -151,11 +151,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
     if (!lm_->hasUnigrams(syllable)) {
       errorCallback();
-      if (grid_.length() == 0) {
-        stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-      } else {
-        stateCallback(buildInputtingState());
-      }
+      stateCallback(buildStateWithoutReading());
       return true;
     }
 
@@ -271,11 +267,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
     if (!reading_.isEmpty()) {
       reading_.clear();
-      if (grid_.length() == 0) {
-        stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-      } else {
-        stateCallback(buildInputtingState());
-      }
+      stateCallback(buildStateWithoutReading());
     } else {
       stateCallback(buildInputtingState());
     }
@@ -808,8 +800,12 @@ McBopomofo::InputMode KeyHandler::inputMode() { return inputMode_; }
 
 void KeyHandler::setInputMode(McBopomofo::InputMode mode) { inputMode_ = mode; }
 
-void KeyHandler::setKeyboardLayout(KeyboardLayout layout) {
+std::unique_ptr<InputState> KeyHandler::setKeyboardLayout(
+    KeyboardLayout layout) {
+  const bool hadReading = !reading_.isEmpty();
   reading_.setKeyboardLayout(layout);
+  const bool readingDiscarded = hadReading && reading_.isEmpty();
+  return readingDiscarded ? buildStateWithoutReading() : nullptr;
 }
 
 void KeyHandler::setSelectPhraseAfterCursorAsCandidate(bool flag) {
@@ -1617,6 +1613,13 @@ std::unique_ptr<InputStates::Inputting> KeyHandler::buildInputtingState() {
   size_t cursorIndex = head.length() + reading.length();
   return std::make_unique<InputStates::Inputting>(composingBuffer, cursorIndex,
                                                   composedString.tooltip);
+}
+
+std::unique_ptr<InputState> KeyHandler::buildStateWithoutReading() {
+  if (grid_.length() == 0) {
+    return std::make_unique<InputStates::EmptyIgnoringPrevious>();
+  }
+  return buildInputtingState();
 }
 
 std::unique_ptr<InputStates::ChoosingCandidate>
