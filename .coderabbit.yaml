@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  path_filters:
+    # The migration deletes these directories. Without them the pull request
+    # from `rust` to `master` stays below the limit of files per review.
+    - "!src/Server/BopomofoBraille/**"
+    - "!src/Server/ChineseNumbers/**"
