@@ -226,7 +226,7 @@ mod tests {
                 "_WEEKDAY_SHORT",
                 "_WEEKDAY_JAPANESE",
             ] {
-                assert!(!expanded(&format!("DATE_{day}{kind}")).is_empty());
+                assert_ne!(expanded(&format!("DATE_{day}{kind}")), "");
             }
         }
         for year in YEARS {
@@ -248,7 +248,7 @@ mod tests {
             "TIMEZONE_STANDARD",
             "TIMEZONE_GENERIC_SHORT",
         ] {
-            assert!(!expanded(name).is_empty());
+            assert_ne!(expanded(name), "");
         }
     }
 

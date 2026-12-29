@@ -22,6 +22,7 @@
 - Remove functionality that nothing calls instead of porting it.
 - Keep modules private so that the compiler reports dead code.
 - Inject clocks and other environment inputs into logic.
+- Update the Rust version in `rust/rust-toolchain.toml` deliberately, together with the changes its new lints require.
 - Migrate incrementally, preserve input behavior and installation compatibility, and verify each replacement before removing the old path.
 - Review upstream changes against existing fork behavior, reuse current implementations and test targets, and preserve merge ancestry to avoid reapplying the same changes.
 

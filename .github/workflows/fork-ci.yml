@@ -28,9 +28,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install Rust targets
+      - name: Install Rust toolchain
+        working-directory: rust
         run: |
-          rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+          rustup toolchain install
           if ($LASTEXITCODE -ne 0) { exit 1 }
           rustc --version
 

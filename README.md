@@ -31,10 +31,12 @@
 
 需要具備 C++ 桌面開發工具與 Windows SDK 的 Visual Studio，以及 CMake 與 [Rust](https://rustup.rs/)。製作安裝檔另外需要 WiX Toolset 7；建置 ARM64 時也要安裝對應的編譯工具。
 
-專案正逐步以 Rust 改寫，Rust 程式碼放在 `rust/`，由 CMake 一併建置。製作安裝檔前先加入各架構的編譯目標：
+專案正逐步以 Rust 改寫，Rust 程式碼放在 `rust/`，由 CMake 一併建置。建置前先安裝 `rust/rust-toolchain.toml` 指定的 Rust 版本與各架構的編譯目標：
 
 ```powershell
-rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc aarch64-pc-windows-msvc
+cd rust
+rustup toolchain install
+cd ..
 ```
 
 基本建置與測試：
