@@ -4,7 +4,7 @@
 //! and do not unwind, `*mut` handles are not used elsewhere during the call, and
 //! `*const` handles are not changed during the call.
 
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 
 use crate::annotation::{AnnotationDatabase, Annotator};
@@ -13,9 +13,13 @@ use crate::braille::{self, Notation};
 use crate::candidate_usage::CandidateUsage;
 use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
 use crate::icu::Timestamp;
+use crate::keyboard_layout::KeyboardLayout;
 use crate::macros::Macro;
 use crate::numbers;
 use crate::phrase_table::TextSource;
+use crate::pinyin;
+use crate::reading::Reading;
+use crate::syllable::Syllable;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -158,6 +162,19 @@ pub struct AnnotationFlags {
     has_pua: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ReadingState {
+    is_empty: bool,
+    has_tone: bool,
+    has_tone_only: bool,
+}
+
+/// C++ keys are `char`, whose signedness depends on the target.
+fn key_byte(key: c_char) -> u8 {
+    u8::from_ne_bytes(key.to_ne_bytes())
+}
+
 /// An empty path keeps the counts in memory only.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_candidate_usage_new(path: Utf8Slice) -> *mut CandidateUsage {
@@ -239,6 +256,82 @@ pub unsafe extern "C" fn mcb_bopomofo_to_braille(
     if let Some(text) = unsafe { text.as_str() } {
         receiver.send(&braille::encode(text, notation));
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mcb_reading_new() -> *mut Reading {
+    Box::into_raw(Box::default())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_free(reading: *mut Reading) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(reading) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_set_layout(reading: *mut Reading, layout: KeyboardLayout) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *reading }.set_layout(layout);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_accepts(reading: *const Reading, key: c_char) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &*reading }.accepts(key_byte(key))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_push(reading: *mut Reading, key: c_char) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *reading }.push(key_byte(key))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_backspace(reading: *mut Reading) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *reading }.backspace();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_clear(reading: *mut Reading) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *reading }.clear();
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_state(reading: *const Reading) -> ReadingState {
+    // SAFETY: The caller upholds the module contract.
+    let syllable = unsafe { &*reading }.syllable();
+    ReadingState {
+        is_empty: syllable.is_empty(),
+        has_tone: syllable.has_tone(),
+        has_tone_only: syllable.has_tone_only(),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_display_text(reading: *const Reading, receiver: TextReceiver) {
+    // SAFETY: The caller upholds the module contract.
+    receiver.send(&unsafe { &*reading }.display_text());
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_reading_syllable(reading: *const Reading, receiver: TextReceiver) {
+    // SAFETY: The caller upholds the module contract.
+    receiver.send(&unsafe { &*reading }.syllable().to_string());
+}
+
+/// Spells the syllables of a reading joined by `-` as one Pinyin word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_bopomofo_to_pinyin(reading: Utf8Slice, receiver: TextReceiver) {
+    // SAFETY: The caller upholds the module contract.
+    let reading = String::from_utf8_lossy(unsafe { reading.as_bytes() });
+    let spelled: String = reading
+        .split('-')
+        .map(|syllable| pinyin::spell(&Syllable::parse(syllable)))
+        .collect();
+    receiver.send(&spelled);
 }
 
 #[unsafe(no_mangle)]

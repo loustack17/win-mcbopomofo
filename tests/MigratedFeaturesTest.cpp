@@ -157,4 +157,16 @@ TEST_F(MigratedFeaturesTest, DictionaryMacrosAreExpandedOrHidden) {
   EXPECT_EQ(offered[2], "今");
 }
 
+TEST_F(MigratedFeaturesTest, LeavingHanyuPinyinRestoresBopomofoTyping) {
+  keyHandler_->setKeyboardLayout(KeyboardLayout::HanyuPinyin);
+  press(Key::asciiKey('n'));
+  keyHandler_->setKeyboardLayout(KeyboardLayout::Standard);
+  for (char c : std::string("su3")) {
+    press(Key::asciiKey(c));
+  }
+  auto* inputting = dynamic_cast<InputStates::Inputting*>(state_.get());
+  ASSERT_NE(inputting, nullptr);
+  EXPECT_EQ(inputting->composingBuffer, "你");
+}
+
 }  // namespace

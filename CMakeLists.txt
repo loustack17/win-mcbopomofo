@@ -108,7 +108,6 @@ add_executable(EngineTest
     ${ENGINE_DIR}/UTF8HelperTest.cpp
     ${ENGINE_DIR}/UserOverrideModelTest.cpp
     ${ENGINE_DIR}/VariantAnnotatorTest.cpp
-    ${ENGINE_DIR}/Mandarin/MandarinTest.cpp
     ${ENGINE_DIR}/gramambular2/reading_grid_test.cpp)
 set_target_properties(EngineTest PROPERTIES CXX_STANDARD 17)
 target_link_libraries(EngineTest PRIVATE McBopomofoEngine gtest_main icuuc icuin)

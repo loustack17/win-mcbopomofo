@@ -972,9 +972,10 @@ void InputController::setInputMode(InputMode mode) {
   keyHandler_->setInputMode(mode);
 }
 
-void InputController::setKeyboardLayout(
-    const Formosa::Mandarin::BopomofoKeyboardLayout* layout) {
-  keyHandler_->setKeyboardLayout(layout);
+void InputController::setKeyboardLayout(KeyboardLayout layout) {
+  if (auto state = keyHandler_->setKeyboardLayout(layout)) {
+    enterNewState_(std::move(currentState_), std::move(state));
+  }
 }
 
 void InputController::setSelectPhraseAfterCursorAsCandidate(bool flag) {

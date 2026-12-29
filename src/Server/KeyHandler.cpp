@@ -62,26 +62,6 @@ constexpr double kObservedOverrideHalfLife = 5400.0;  // 1.5 hr.
 // Unigram whose score is below this shouldn't be put into user override model.
 constexpr double kNoOverrideThreshold = -8.0;
 
-static const char* GetKeyboardLayoutName(
-    const Formosa::Mandarin::BopomofoKeyboardLayout* layout) {
-  // NOLINTBEGIN(readability-else-after-return)
-  if (layout == Formosa::Mandarin::BopomofoKeyboardLayout::ETenLayout()) {
-    return "ETen";
-  } else if (layout == Formosa::Mandarin::BopomofoKeyboardLayout::HsuLayout()) {
-    return "Hsu";
-  } else if (layout ==
-             Formosa::Mandarin::BopomofoKeyboardLayout::ETen26Layout()) {
-    return "ETen26";
-  } else if (layout ==
-             Formosa::Mandarin::BopomofoKeyboardLayout::HanyuPinyinLayout()) {
-    return "HanyuPinyin";
-  } else if (layout == Formosa::Mandarin::BopomofoKeyboardLayout::IBMLayout()) {
-    return "IBM";
-  }
-  return "Standard";
-  // NOLINTEND(readability-else-after-return)
-}
-
 static bool MarkedPhraseExists(
     const std::shared_ptr<Formosa::Gramambular2::LanguageModel>& lm,
     const std::string& reading, const std::string& value) {
@@ -113,8 +93,7 @@ KeyHandler::KeyHandler(
       grid_(lm_),
       userPhraseAdder_(std::move(userPhraseAdder)),
       localizedStrings_(std::move(localizedStrings)),
-      userOverrideModel_(kUserOverrideModelCapacity, kObservedOverrideHalfLife),
-      reading_(Formosa::Mandarin::BopomofoKeyboardLayout::StandardLayout()) {}
+      userOverrideModel_(kUserOverrideModelCapacity, kObservedOverrideHalfLife) {}
 
 bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
                         StateCallback stateCallback,
@@ -167,16 +146,12 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
       (!reading_.isEmpty() && simpleAscii == Key::SPACE);
 
   if (shouldComposeReading) {
-    std::string syllable = reading_.syllable().composedString();
+    std::string syllable = reading_.syllable();
     reading_.clear();
 
     if (!lm_->hasUnigrams(syllable)) {
       errorCallback();
-      if (grid_.length() == 0) {
-        stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-      } else {
-        stateCallback(buildInputtingState());
-      }
+      stateCallback(buildStateWithoutReading());
       return true;
     }
 
@@ -292,11 +267,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
     if (!reading_.isEmpty()) {
       reading_.clear();
-      if (grid_.length() == 0) {
-        stateCallback(std::make_unique<InputStates::EmptyIgnoringPrevious>());
-      } else {
-        stateCallback(buildInputtingState());
-      }
+      stateCallback(buildStateWithoutReading());
     } else {
       stateCallback(buildInputtingState());
     }
@@ -500,7 +471,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
         return selected != unigrams.end() && selected->value() == chrStr;
       };
       unigram = std::string(kHalfWidthPunctuationKeyPrefix) +
-                GetKeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
+                KeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
       if (canPassThrough(unigram)) {
         return false;
       }
@@ -519,7 +490,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
 
     // Bopomofo layout-specific punctuation handling.
     unigram = std::string(kPunctuationKeyPrefix) +
-              GetKeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
+              KeyboardLayoutName(reading_.keyboardLayout()) + "_" + chrStr;
     if (handlePunctuation(unigram, state, stateCallback, errorCallback)) {
       return true;
     }
@@ -779,7 +750,7 @@ bool KeyHandler::handleCandidateKeyForTraditionalBopomofoIfRequired(
 
   std::string customPunctuation =
       std::string(kPunctuationKeyPrefix) +
-      GetKeyboardLayoutName(reading_.keyboardLayout()) + "_" +
+      KeyboardLayoutName(reading_.keyboardLayout()) + "_" +
       std::string(1, key.ascii);
 
   std::string punctuation = kPunctuationKeyPrefix + std::string(1, key.ascii);
@@ -829,9 +800,12 @@ McBopomofo::InputMode KeyHandler::inputMode() { return inputMode_; }
 
 void KeyHandler::setInputMode(McBopomofo::InputMode mode) { inputMode_ = mode; }
 
-void KeyHandler::setKeyboardLayout(
-    const Formosa::Mandarin::BopomofoKeyboardLayout* layout) {
+std::unique_ptr<InputState> KeyHandler::setKeyboardLayout(
+    KeyboardLayout layout) {
+  const bool hadReading = !reading_.isEmpty();
   reading_.setKeyboardLayout(layout);
+  const bool readingDiscarded = hadReading && reading_.isEmpty();
+  return readingDiscarded ? buildStateWithoutReading() : nullptr;
 }
 
 void KeyHandler::setSelectPhraseAfterCursorAsCandidate(bool flag) {
@@ -1468,21 +1442,7 @@ std::string KeyHandler::getHanyuPinyin() {
     if (key.rfind(std::string("_"), 0) == 0) {
       composed += value;
     } else {
-      size_t start = 0, end;
-      std::string delimiter = "-";
-      while ((end = key.find(delimiter, start)) != std::string::npos) {
-        auto component = key.substr(start, end - start);
-        Formosa::Mandarin::BopomofoSyllable syllable =
-            Formosa::Mandarin::BopomofoSyllable::FromComposedString(component);
-        std::string hanyuPinyin = syllable.HanyuPinyinString(false, false);
-        composed += hanyuPinyin;
-        start = end + 1;
-      }
-      auto component = key.substr(start);
-      Formosa::Mandarin::BopomofoSyllable syllable =
-          Formosa::Mandarin::BopomofoSyllable::FromComposedString(component);
-      std::string hanyuPinyin = syllable.HanyuPinyinString(false, false);
-      composed += hanyuPinyin;
+      mcb_bopomofo_to_pinyin(ToSlice(key), AppendTo(composed));
     }
   }
   return composed;
@@ -1653,6 +1613,13 @@ std::unique_ptr<InputStates::Inputting> KeyHandler::buildInputtingState() {
   size_t cursorIndex = head.length() + reading.length();
   return std::make_unique<InputStates::Inputting>(composingBuffer, cursorIndex,
                                                   composedString.tooltip);
+}
+
+std::unique_ptr<InputState> KeyHandler::buildStateWithoutReading() {
+  if (grid_.length() == 0) {
+    return std::make_unique<InputStates::EmptyIgnoringPrevious>();
+  }
+  return buildInputtingState();
 }
 
 std::unique_ptr<InputStates::ChoosingCandidate>
