@@ -14,9 +14,6 @@ add_library(McBopomofoEngine STATIC
     ${SERVER_DIR}/Log.cpp
     ${SERVER_DIR}/ReadingGrid.cpp
     ${ENGINE_DIR}/VariantAnnotator.cpp
-    ${SERVER_DIR}/Big5Utils/Big5Utils.cpp
-    ${SERVER_DIR}/NumberInputHelper.cpp
-    ${SERVER_DIR}/IcuTransformInputHelper.cpp
     ${SERVER_DIR}/DictionaryService.cpp
 )
 

@@ -1,5 +1,8 @@
 //! Converts typed Arabic numbers to Chinese, Roman and Suzhou numerals.
 
+use crate::dictionary::Dictionary;
+use crate::icu::Timestamp;
+
 struct ChineseNames {
     digits: [&'static str; 10],
     places: [&'static str; 4],
@@ -49,11 +52,30 @@ impl<'a> TypedNumber<'a> {
     }
 }
 
-/// Returns nothing unless the text is ASCII digits with at most one point.
-///
-/// The last candidate is always the Suzhou numeral; the caller inserts
-/// dictionary entries before it.
-pub fn candidates(typed: &str) -> Vec<String> {
+/// Adds the words the dictionary has for the number to its numerals, ahead of
+/// the Suzhou numeral.
+pub fn candidates_with_words(
+    typed: &str,
+    dictionary: &Dictionary,
+    clock: impl Fn() -> Timestamp,
+) -> Vec<String> {
+    let mut candidates = numerals(typed);
+    let Some(suzhou) = candidates.pop() else {
+        return candidates;
+    };
+    let reading = format!("_number_{typed}");
+    for word in dictionary.unigrams(&reading, clock) {
+        if !candidates.contains(&word.value) {
+            candidates.push(word.value);
+        }
+    }
+    candidates.push(suzhou);
+    candidates
+}
+
+/// Returns nothing unless the text is ASCII digits with at most one point. The
+/// Suzhou numeral comes last.
+fn numerals(typed: &str) -> Vec<String> {
     let Some(number) = TypedNumber::parse(typed) else {
         return Vec::new();
     };
@@ -282,6 +304,21 @@ fn suzhou_place_name(place: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dictionary::DictionaryFile;
+    use crate::phrase_table::TextSource;
+
+    #[test]
+    fn dictionary_words_come_before_the_suzhou_numeral_without_duplicates() {
+        const MODEL: &str = "\
+# format org.openvanilla.mcbopomofo.sorted
+_number_1 ① -1
+_number_1 壹 -2
+";
+        let mut dictionary = Dictionary::default();
+        dictionary.load(DictionaryFile::Model, TextSource::Memory(MODEL.as_bytes()));
+        let result = candidates_with_words("1", &dictionary, || Timestamp::from_millis(0.0));
+        assert_eq!(result, ["一", "壹", "I", "Ⅰ", "ⅰ", "①", "〡單位"]);
+    }
 
     #[test]
     fn chinese_numerals_mark_skipped_places_with_one_zero() {
@@ -296,7 +333,7 @@ mod tests {
             ("100000001", "一億〇一", "壹億零壹"),
             ("0.50", "〇點五", "零點伍"),
         ] {
-            let result = candidates(number);
+            let result = numerals(number);
             assert_eq!(result[0], lower, "{number}");
             assert_eq!(result[1], upper, "{number}");
         }
@@ -304,12 +341,12 @@ mod tests {
 
     #[test]
     fn roman_numerals_are_offered_from_1_to_3999() {
-        assert_eq!(candidates("1994")[2..5], ["MCMXCIV", "ⅯⅭⅯⅩⅭⅣ", "ⅿⅽⅿⅹⅽⅳ"]);
-        assert_eq!(candidates("12")[2..5], ["XII", "Ⅻ", "ⅻ"]);
-        assert_eq!(candidates("1990")[2..5], ["MCMXC", "ⅯⅭⅯⅩⅭ", "ⅿⅽⅿⅹⅽ"]);
-        assert_eq!(candidates("3999")[2], "MMMCMXCIX");
+        assert_eq!(numerals("1994")[2..5], ["MCMXCIV", "ⅯⅭⅯⅩⅭⅣ", "ⅿⅽⅿⅹⅽⅳ"]);
+        assert_eq!(numerals("12")[2..5], ["XII", "Ⅻ", "ⅻ"]);
+        assert_eq!(numerals("1990")[2..5], ["MCMXC", "ⅯⅭⅯⅩⅭ", "ⅿⅽⅿⅹⅽ"]);
+        assert_eq!(numerals("3999")[2], "MMMCMXCIX");
         for number in ["0", "4000", "1.5", "99999999999999999999"] {
-            assert_eq!(candidates(number).len(), 3, "{number}");
+            assert_eq!(numerals(number).len(), 3, "{number}");
         }
     }
 
@@ -323,14 +360,14 @@ mod tests {
             ("1234.5", "〡二〣〤〥\n千單位"),
             ("50000", "〥万單位"),
         ] {
-            assert_eq!(candidates(number).last().unwrap(), expected, "{number}");
+            assert_eq!(numerals(number).last().unwrap(), expected, "{number}");
         }
     }
 
     #[test]
     fn invalid_input_has_no_candidates() {
         for number in ["", "abc", "-1", "+1", "1.2.3", "１"] {
-            assert!(candidates(number).is_empty(), "{number}");
+            assert!(numerals(number).is_empty(), "{number}");
         }
     }
 }
