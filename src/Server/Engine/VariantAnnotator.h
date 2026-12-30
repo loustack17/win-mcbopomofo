@@ -24,10 +24,8 @@
 #ifndef SRC_ENGINE_VARIANTANNOTATOR_H_
 #define SRC_ENGINE_VARIANTANNOTATOR_H_
 
-#include <cstddef>
 #include <filesystem>
 #include <memory>
-#include <string>
 
 namespace McBopomofo {
 
@@ -39,23 +37,6 @@ class VariantAnnotator {
 
   [[nodiscard]] bool loadVariantsFile(
       const std::filesystem::path& bpmfvsVariantsPath);
-
-  // The data is copied.
-  void loadPUAMap(const char* data, size_t length);
-  void loadVariantsMap(const char* data, size_t length);
-
-  [[nodiscard]] bool loaded() const;
-
-  struct Result {
-    std::string annotatedString;
-
-    bool hasVariantSelectors = false;
-
-    bool hasPUACodePoints = false;
-  };
-
-  [[nodiscard]] Result annotateSingleCharacter(
-      const std::string& value, const std::string& reading) const;
 
   // For the Rust functions that annotate composed text.
   [[nodiscard]] const void* handle() const { return annotator_.get(); }

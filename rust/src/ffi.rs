@@ -7,16 +7,15 @@
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 
-use crate::annotation::{AnnotationDatabase, AnnotationUse, Annotator};
+use crate::annotation::{AnnotationDatabase, Annotator};
 use crate::braille::Notation;
 use crate::composed_text::OutputForm;
 use crate::composition_owner::CompositionOwner;
-use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
+use crate::dictionary::{Dictionary, DictionaryFile};
 use crate::icu::Timestamp;
 use crate::key::{Key, KeyName};
 use crate::keyboard_layout::KeyboardLayout;
 use crate::messages::Messages;
-use crate::phrase_table::TextSource;
 use crate::session::{Effect, SelectionStyle, Session, Sources, View};
 use crate::settings::{SelectionAction, SessionSettings, TypingMode};
 
@@ -108,34 +107,6 @@ impl TextConverter {
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct UnigramReceiver {
-    receive: unsafe extern "C" fn(
-        context: *mut c_void,
-        value: Utf8Slice,
-        score: f64,
-        raw_value: Utf8Slice,
-    ),
-    context: *mut c_void,
-}
-
-impl UnigramReceiver {
-    fn send(self, unigram: &Unigram) {
-        let value = Utf8Slice::new(&unigram.value);
-        let raw_value = Utf8Slice::new(&unigram.raw_value);
-        // SAFETY: Only C callers bound by the module contract build receivers.
-        unsafe { (self.receive)(self.context, value, unigram.score, raw_value) };
-    }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AnnotationFlags {
-    has_variant_selector: bool,
-    has_pua: bool,
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn mcb_dictionary_new() -> *mut Dictionary {
     Box::into_raw(Box::default())
@@ -156,18 +127,7 @@ pub unsafe extern "C" fn mcb_dictionary_load_file(
 ) {
     // SAFETY: The caller upholds the module contract.
     let (dictionary, path) = unsafe { (&mut *dictionary, path.as_str()) };
-    dictionary.load(file, TextSource::File(Path::new(path.unwrap_or_default())));
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_load_data(
-    dictionary: *mut Dictionary,
-    file: DictionaryFile,
-    text: Utf8Slice,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (dictionary, text) = unsafe { (&mut *dictionary, text.as_bytes()) };
-    dictionary.load(file, TextSource::Memory(text));
+    dictionary.load(file, Path::new(path.unwrap_or_default()));
 }
 
 #[unsafe(no_mangle)]
@@ -214,30 +174,6 @@ pub unsafe extern "C" fn mcb_dictionary_set_converter(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_unigrams(
-    dictionary: *const Dictionary,
-    reading: Utf8Slice,
-    receiver: UnigramReceiver,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (dictionary, reading) = unsafe { (&*dictionary, reading.as_str()) };
-    let Some(reading) = reading else { return };
-    for unigram in dictionary.unigrams(reading, Timestamp::now()) {
-        receiver.send(&unigram);
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_has_unigrams(
-    dictionary: *const Dictionary,
-    reading: Utf8Slice,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (dictionary, reading) = unsafe { (&*dictionary, reading.as_str()) };
-    reading.is_some_and(|reading| dictionary.has_unigrams(reading, Timestamp::now()))
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn mcb_annotator_new() -> *mut Annotator {
     Box::into_raw(Box::default())
 }
@@ -256,47 +192,7 @@ pub unsafe extern "C" fn mcb_annotator_load_file(
 ) -> bool {
     // SAFETY: The caller upholds the module contract.
     let (annotator, path) = unsafe { (&mut *annotator, path.as_str()) };
-    path.is_some_and(|path| annotator.load(database, TextSource::File(Path::new(path))))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_annotator_load_data(
-    annotator: *mut Annotator,
-    database: AnnotationDatabase,
-    text: Utf8Slice,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (annotator, text) = unsafe { (&mut *annotator, text.as_bytes()) };
-    annotator.load(database, TextSource::Memory(text))
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_annotator_is_loaded(annotator: *const Annotator) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &*annotator }.is_loaded()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_annotator_annotate(
-    annotator: *const Annotator,
-    character: Utf8Slice,
-    reading: Utf8Slice,
-    receiver: TextReceiver,
-) -> AnnotationFlags {
-    // SAFETY: The caller upholds the module contract.
-    let (annotator, character, reading) =
-        unsafe { (&*annotator, character.as_str(), reading.as_str()) };
-    let annotation = character
-        .zip(reading)
-        .and_then(|(character, reading)| annotator.annotate(character, reading));
-    let Some(annotation) = annotation else {
-        return AnnotationFlags::default();
-    };
-    receiver.send(&annotation.text);
-    AnnotationFlags {
-        has_variant_selector: annotation.used >= AnnotationUse::VariantSelector,
-        has_pua: annotation.used == AnnotationUse::Pua,
-    }
+    path.is_some_and(|path| annotator.load(database, Path::new(path)))
 }
 
 /// C++ keys are `char`, whose signedness depends on the target.

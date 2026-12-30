@@ -35,7 +35,6 @@ _number_12 ⑫ 0.0
 ";
 
 const ASSOCIATED: &str = "\
-# format org.openvanilla.mcbopomofo.sorted
 你-ㄋㄧˇ-好-ㄏㄠˇ -1.0
 好-ㄏㄠˇ-人-ㄖㄣˊ -1.0
 好-ㄏㄠˇ-看-ㄎㄢˋ -2.0

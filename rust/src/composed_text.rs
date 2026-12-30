@@ -245,29 +245,7 @@ fn braille_of(node: &WalkedNode, notation: Notation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::phrase_table::TextSource;
-    use crate::test_support::annotator_of;
-
-    const VARIANTS: &str = "# format org.openvanilla.mcbopomofo.sorted
-一-na 一\u{E01E0}
-一-ㄧ 一
-一-ㄧˊ 一\u{E01E1}
-一-ㄧˋ 一\u{E01E2}
-個-na 個\u{E01E0}
-個-ㄍㄜˇ 個\u{E01E2}
-個-ㄍㄜˋ 個
-個-ㄍㄜ˙ 個\u{E01E1}";
-
-    const PUA: &str = "# format org.openvanilla.mcbopomofo.sorted
-ㄍㄚˋ \u{F145}
-ㄧㄚˊ \u{F4BB}";
-
-    fn sample_annotator() -> Annotator {
-        annotator_of(
-            TextSource::Memory(VARIANTS.as_bytes()),
-            TextSource::Memory(PUA.as_bytes()),
-        )
-    }
+    use crate::test_support::{annotator_of, sample_annotator};
 
     fn annotated(annotator: &Annotator, value: &str, readings: &[&str]) -> ShownWord {
         let readings: Vec<String> = readings.iter().copied().map(String::from).collect();
@@ -318,10 +296,7 @@ mod tests {
     fn annotations_of_the_data() {
         let data = |name| format!("{}/../data/{name}", env!("CARGO_MANIFEST_DIR"));
         let (variants, pua) = (data("bpmfvs-variants.txt"), data("bpmfvs-pua.txt"));
-        let annotator = annotator_of(
-            TextSource::File(variants.as_ref()),
-            TextSource::File(pua.as_ref()),
-        );
+        let annotator = annotator_of(variants.as_ref(), pua.as_ref());
         let word = annotated(&annotator, "銀行行", &["ㄧㄣˊ", "ㄏㄤˊ", "ㄍㄜˋ"]);
         assert_eq!(word.characters.concat(), "銀行\u{E01E1}行\u{E01E0}\u{F156}");
         assert_eq!(word.annotation, Some(AnnotationUse::Pua));

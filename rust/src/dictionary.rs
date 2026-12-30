@@ -4,11 +4,13 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
+use std::fs;
+use std::path::Path;
 
 use crate::associated_phrases::{self, Phrase};
 use crate::icu::Timestamp;
 use crate::macros::{self, Macro};
-use crate::phrase_table::{PhraseTable, TextSource, parse_score};
+use crate::phrase_table::{PhraseTable, parse_score};
 use crate::user_phrases::{PhrasesByReading, Replacements};
 
 const MACRO_ENTRY_SCORE: f64 = -8.0;
@@ -91,9 +93,10 @@ impl fmt::Debug for Dictionary {
 }
 
 impl Dictionary {
-    pub fn load(&mut self, file: DictionaryFile, source: TextSource) {
-        let open_table = || PhraseTable::open(source).ok();
-        let read_text = || source.read().unwrap_or_default();
+    pub fn load(&mut self, file: DictionaryFile, path: &Path) {
+        let open_table = || PhraseTable::open(path).ok();
+        // Copied instead of mapped, so that the user can still edit the file.
+        let read_text = || fs::read(path).unwrap_or_default();
         match file {
             DictionaryFile::Model => self.model = open_table(),
             DictionaryFile::AssociatedPhrases => self.associated_phrases = open_table(),
@@ -254,14 +257,12 @@ fn parse_model_row(row: &[u8]) -> StoredUnigram<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::path::PathBuf;
 
     use super::*;
-    use crate::test_support::{JUNE_2026, TemporaryDirectory, dictionary_from};
+    use crate::test_support::{JUNE_2026, TemporaryDirectory, dictionary_from, load_text};
 
     const MODEL: &str = "\
-# format org.openvanilla.mcbopomofo.sorted
 m MACRO@THIS_YEAR_ROC -8
 m MACRO@UNKNOWN -8
 m MACRO@ -8
@@ -322,14 +323,8 @@ s-s 丙 -4
     #[test]
     fn conversions_apply_in_order_and_remove_duplicates() {
         let mut dictionary = dictionary("甲 s\n");
-        dictionary.load(
-            DictionaryFile::Replacements,
-            TextSource::Memory("甲 乙".as_bytes()),
-        );
-        dictionary.load(
-            DictionaryFile::ExcludedPhrases,
-            TextSource::Memory("丙 s-s".as_bytes()),
-        );
+        load_text(&mut dictionary, DictionaryFile::Replacements, "甲 乙");
+        load_text(&mut dictionary, DictionaryFile::ExcludedPhrases, "丙 s-s");
         dictionary.converter = Some(Box::new(|value| format!("{value}!")));
         assert_eq!(unigrams(&dictionary, "s").len(), 2);
 
@@ -350,7 +345,7 @@ s-s 丙 -4
     fn associated_phrases_need_their_file() {
         assert_eq!(Dictionary::default().associated_phrases("", &[]), []);
 
-        let text = "# format org.openvanilla.mcbopomofo.sorted\n\
+        let text = "\
 名-ㄇㄧㄥˊ-下-ㄒㄧㄚˋ -5.7106\n\
 名-ㄇㄧㄥˊ-不-ㄅㄨˊ-見-ㄐㄧㄢˋ-經-ㄐㄧㄥ-傳-ㄓㄨㄢˋ -5.9904\n";
         let dictionary = dictionary_from(&[(DictionaryFile::AssociatedPhrases, text)]);
@@ -367,10 +362,7 @@ s-s 丙 -4
             "/../data/associated-phrases-v2.txt"
         );
         let mut dictionary = Dictionary::default();
-        dictionary.load(
-            DictionaryFile::AssociatedPhrases,
-            TextSource::File(path.as_ref()),
-        );
+        dictionary.load(DictionaryFile::AssociatedPhrases, path.as_ref());
         let cases: [Ranking; 3] = [
             (
                 "麻",
@@ -414,7 +406,6 @@ s-s 丙 -4
 
     /// The model of upstream's engine tests.
     const UPSTREAM_MODEL: &str = "\
-# format org.openvanilla.mcbopomofo.sorted
 ㄇㄧㄥˊ 明 -3.07936356
 ㄇㄧㄥˊ 名 -3.12166252
 ㄇㄧㄥˊ 銘 -4.43019121
@@ -534,7 +525,7 @@ s-s 丙 -4
     fn shipped_model(name: &str) -> Dictionary {
         let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
         let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::Model, TextSource::File(&data.join(name)));
+        dictionary.load(DictionaryFile::Model, &data.join(name));
         dictionary
     }
 
@@ -585,12 +576,6 @@ s-s 丙 -4
         assert_eq!(offered(&plain, "ㄇㄚ"), expected);
     }
 
-    fn write(directory: &TemporaryDirectory, name: &str, content: &str) -> PathBuf {
-        let path = directory.path().join(name);
-        fs::write(&path, content).unwrap();
-        path
-    }
-
     #[test]
     fn user_phrase_files_are_read_from_disk() {
         let directory = TemporaryDirectory::new();
@@ -637,9 +622,9 @@ s-s 丙 -4
             ("nul.txt", "詞 ㄅ-ㄆ\n語 \0ㄅ-ㄆ\n", "ㄅ-ㄆ", &[]),
         ];
         for (name, content, reading, expected) in cases {
-            let path = write(&directory, name, content);
+            let path = directory.write(name, content);
             let mut dictionary = Dictionary::default();
-            dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&path));
+            dictionary.load(DictionaryFile::UserPhrases, &path);
             assert_eq!(values(&dictionary, reading), expected, "{name}");
             assert_eq!(
                 dictionary.has_unigrams(reading, JUNE_2026),
@@ -670,8 +655,8 @@ s-s 丙 -4
                 "台 臺 灣\r\n行 列\n行 欄\n孤\n",
             ),
         ] {
-            let path = write(&directory, name, content);
-            dictionary.load(file, TextSource::File(&path));
+            let path = directory.write(name, content);
+            dictionary.load(file, &path);
         }
         assert_eq!(values(&dictionary, "ㄅ-ㄆ"), ["台", "行"]);
 
@@ -682,13 +667,13 @@ s-s 丙 -4
     #[test]
     fn reloading_a_missing_file_drops_its_phrases() {
         let directory = TemporaryDirectory::new();
-        let path = write(&directory, "data.txt", "詞 ㄅ-ㄆ\n孤\n");
+        let path = directory.write("data.txt", "詞 ㄅ-ㄆ\n孤\n");
         let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&path));
+        dictionary.load(DictionaryFile::UserPhrases, &path);
         assert!(dictionary.has_unigrams("ㄅ-ㄆ", JUNE_2026));
 
         let missing = directory.path().join("data.txt.missing");
-        dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&missing));
+        dictionary.load(DictionaryFile::UserPhrases, &missing);
         assert!(!dictionary.has_unigrams("ㄅ-ㄆ", JUNE_2026));
     }
 
@@ -697,13 +682,13 @@ s-s 丙 -4
     #[test]
     fn loaded_files_can_be_replaced_and_truncated() {
         let directory = TemporaryDirectory::new();
-        let user = write(&directory, "data.txt", "詞 ㄅ-ㄆ\n");
-        let excluded = write(&directory, "exclude-phrases.txt", "語 ㄅ-ㄆ\n");
+        let user = directory.write("data.txt", "詞 ㄅ-ㄆ\n");
+        let excluded = directory.write("exclude-phrases.txt", "語 ㄅ-ㄆ\n");
         let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&user));
-        dictionary.load(DictionaryFile::ExcludedPhrases, TextSource::File(&excluded));
+        dictionary.load(DictionaryFile::UserPhrases, &user);
+        dictionary.load(DictionaryFile::ExcludedPhrases, &excluded);
 
-        let temporary = write(&directory, "data.txt.tmp", "");
+        let temporary = directory.write("data.txt.tmp", "");
         fs::rename(temporary, user).unwrap();
         fs::File::create(excluded).unwrap();
     }

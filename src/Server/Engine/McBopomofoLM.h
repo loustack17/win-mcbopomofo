@@ -24,11 +24,9 @@
 #ifndef SRC_ENGINE_MCBOPOMOFOLM_H_
 #define SRC_ENGINE_MCBOPOMOFOLM_H_
 
-#include <cstddef>
 #include <functional>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace McBopomofo {
 
@@ -36,14 +34,6 @@ namespace McBopomofo {
 // replacements. It does not watch the user files: its owner reloads them.
 class McBopomofoLM {
  public:
-  struct Unigram {
-    std::string value;
-    double score = 0;  // Usually a log probability.
-    std::string rawValue;
-  };
-
-  static constexpr double kUserUnigramScore = 0;
-
   McBopomofoLM();
 
   McBopomofoLM(const McBopomofoLM&) = delete;
@@ -62,10 +52,6 @@ class McBopomofoLM {
                        const char* excludedPhrasesDataPath);
   void loadPhraseReplacementMap(const char* phraseReplacementPath);
 
-  std::vector<Unigram> getUnigrams(const std::string& key);
-
-  bool hasUnigrams(const std::string& key);
-
   // The Rust dictionary, for the Rust functions that look words up.
   [[nodiscard]] const void* dictionary() const { return dictionary_.get(); }
 
@@ -75,12 +61,6 @@ class McBopomofoLM {
   void setExternalConverterEnabled(bool enabled);
   void setExternalConverter(
       std::function<std::string(const std::string&)> externalConverter);
-
-  // The data is copied.
-  void loadLanguageModel(const char* data, size_t length);
-  void loadUserPhrases(const char* data, size_t length);
-  void loadExcludedPhrases(const char* data, size_t length);
-  void loadPhraseReplacementMap(const char* data, size_t length);
 
  private:
   struct Deleter {
