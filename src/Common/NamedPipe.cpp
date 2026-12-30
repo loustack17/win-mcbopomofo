@@ -26,9 +26,108 @@
 #include <sddl.h>
 
 #include <iostream>
+#include <optional>
 
 namespace McBopomofo {
 namespace IPC {
+
+namespace {
+
+constexpr DWORD kBufferSize = 4096;
+// Any process may connect, so what it can make this one store is limited.
+constexpr size_t kMaximumMessageSize = 1024 * 1024;
+constexpr DWORD kConnectTimeoutMs = 1000;
+constexpr DWORD kCreationRetryMs = 100;
+constexpr DWORD kStopRetryMs = 10;
+
+UniqueHandle Own(HANDLE handle) {
+  return UniqueHandle(handle == INVALID_HANDLE_VALUE ? nullptr : handle);
+}
+
+// Grants access to everyone, including AppContainers (UWP): WD = Everyone,
+// AC = All Application Packages, LW = Low Mandatory Level. Null, which means
+// the default security, when the conversion fails. Never freed.
+PSECURITY_DESCRIPTOR CreateSecurityDescriptor() {
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
+          "D:(A;;GA;;;WD)(A;;GA;;;AC)S:(ML;;NW;;;LW)", SDDL_REVISION_1,
+          &descriptor, nullptr)) {
+    std::cerr << "SDDL conversion failed: " << GetLastError() << std::endl;
+    return nullptr;
+  }
+  return descriptor;
+}
+
+UniqueHandle CreateInstance(const std::string& pipeName) {
+  static const PSECURITY_DESCRIPTOR descriptor = CreateSecurityDescriptor();
+  SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
+  UniqueHandle pipe = Own(
+      CreateNamedPipeA(pipeName.c_str(), PIPE_ACCESS_DUPLEX,
+                       PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                       PIPE_UNLIMITED_INSTANCES, kBufferSize, kBufferSize, 0,
+                       descriptor ? &attributes : nullptr));
+  if (!pipe) {
+    std::cerr << "CreateNamedPipeA failed: " << GetLastError() << std::endl;
+  }
+  return pipe;
+}
+
+// Returns false when the client has already gone again.
+bool AwaitClient(HANDLE pipe) {
+  return ConnectNamedPipe(pipe, nullptr) ||
+         GetLastError() == ERROR_PIPE_CONNECTED;
+}
+
+UniqueHandle Open(const std::string& pipeName) {
+  return Own(CreateFileA(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                         nullptr, OPEN_EXISTING, 0, nullptr));
+}
+
+// Waits while other clients hold every instance, but not for a server that is
+// not there: the caller blocks the user interface of an application.
+UniqueHandle Connect(const std::string& pipeName) {
+  const ULONGLONG deadline = GetTickCount64() + kConnectTimeoutMs;
+  for (;;) {
+    UniqueHandle pipe = Open(pipeName);
+    if (pipe || GetLastError() != ERROR_PIPE_BUSY) {
+      return pipe;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (now >= deadline ||
+        !WaitNamedPipeA(pipeName.c_str(), static_cast<DWORD>(deadline - now))) {
+      return nullptr;
+    }
+  }
+}
+
+bool UseMessageReadMode(HANDLE pipe) {
+  DWORD mode = PIPE_READMODE_MESSAGE;
+  return SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
+}
+
+// Reads one whole message from a pipe in message read mode.
+std::optional<std::string> ReadMessage(HANDLE pipe) {
+  std::string message;
+  char chunk[kBufferSize];
+  DWORD length = 0;
+  while (!ReadFile(pipe, chunk, sizeof(chunk), &length, nullptr)) {
+    if (GetLastError() != ERROR_MORE_DATA ||
+        message.size() + length > kMaximumMessageSize) {
+      return std::nullopt;
+    }
+    message.append(chunk, length);
+  }
+  message.append(chunk, length);
+  return message;
+}
+
+bool WriteMessage(HANDLE pipe, const std::string& message) {
+  DWORD written = 0;
+  return WriteFile(pipe, message.data(), static_cast<DWORD>(message.size()),
+                   &written, nullptr);
+}
+
+}  // namespace
 
 // --- NamedPipeServer ---
 
@@ -44,6 +143,7 @@ NamedPipeServer::~NamedPipeServer() { Stop(); }
 void NamedPipeServer::Start() {
   if (running_) return;
   running_ = true;
+  listening_ = CreateInstance(pipeName_);
   hThread_ = CreateThread(
       nullptr, 0,
       [](LPVOID param) -> DWORD {
@@ -57,74 +157,57 @@ void NamedPipeServer::Start() {
 void NamedPipeServer::Stop() {
   running_ = false;
   if (hThread_) {
-    // Connect a dummy client to unblock ConnectNamedPipe if it's waiting
-    NamedPipeClient dummy(pipeName_);
-    std::string dummyResponse;
-    dummy.Call("", dummyResponse);
-
-    WaitForSingleObject(hThread_, 1000);
+    while (WaitForSingleObject(hThread_, kStopRetryMs) == WAIT_TIMEOUT) {
+      CancelPipeOperation();
+    }
     CloseHandle(hThread_);
     hThread_ = nullptr;
   }
 }
 
-void NamedPipeServer::ServerLoop() {
-  // Create security attributes that grant access to everyone, including
-  // AppContainers (UWP) WD = Everyone AC = All Application Packages LW = Low
-  // Mandatory Level
-  SECURITY_ATTRIBUTES sa;
-  sa.nLength = sizeof(sa);
-  sa.bInheritHandle = FALSE;
-  sa.lpSecurityDescriptor = NULL;
-
-  if (!ConvertStringSecurityDescriptorToSecurityDescriptorA(
-          "D:(A;;GA;;;WD)(A;;GA;;;AC)S:(ML;;NW;;;LW)", SDDL_REVISION_1,
-          &sa.lpSecurityDescriptor, NULL)) {
-    std::cerr << "SDDL conversion failed: " << GetLastError() << std::endl;
-    // Fallback to default security
-    sa.lpSecurityDescriptor = NULL;
+// A client that stays silent would keep the thread waiting. The callback is
+// never interrupted, because it may be writing files.
+void NamedPipeServer::CancelPipeOperation() {
+  const std::unique_lock<std::mutex> lock(callbackMutex_, std::try_to_lock);
+  if (lock) {
+    CancelSynchronousIo(hThread_);
   }
+}
 
+void NamedPipeServer::ServerLoop() {
   while (running_) {
-    HANDLE hPipe =
-        CreateNamedPipeA(pipeName_.c_str(), PIPE_ACCESS_DUPLEX,
-                         PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-                         PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0,
-                         sa.lpSecurityDescriptor ? &sa : NULL);
-
-    if (hPipe == INVALID_HANDLE_VALUE) {
-      std::cerr << "CreateNamedPipeA failed: " << GetLastError() << std::endl;
-      Sleep(1000);
+    if (!listening_) {
+      Sleep(kCreationRetryMs);
+      listening_ = CreateInstance(pipeName_);
       continue;
     }
 
-    BOOL connected = ConnectNamedPipe(hPipe, NULL)
-                         ? TRUE
-                         : (GetLastError() == ERROR_PIPE_CONNECTED);
-
+    const bool connected = AwaitClient(listening_.get());
+    // The next instance has to exist before this client is served, so that
+    // other clients never find that there is none.
+    UniqueHandle next = CreateInstance(pipeName_);
     if (connected && running_) {
-      char buffer[4096];
-      DWORD bytesRead;
-      if (ReadFile(hPipe, buffer, sizeof(buffer) - 1, &bytesRead, NULL)) {
-        buffer[bytesRead] = '\0';
-        std::string request(buffer, bytesRead);
-
-        std::string response = callback_(request);
-
-        DWORD bytesWritten;
-        WriteFile(hPipe, response.c_str(), (DWORD)response.length(),
-                  &bytesWritten, NULL);
-      }
+      Serve(listening_.get());
     }
-
-    FlushFileBuffers(hPipe);
-    DisconnectNamedPipe(hPipe);
-    CloseHandle(hPipe);
+    DisconnectNamedPipe(listening_.get());
+    // Without a next instance, this one listens again.
+    if (next) {
+      listening_ = std::move(next);
+    }
   }
+  listening_.reset();
+}
 
-  if (sa.lpSecurityDescriptor) {
-    LocalFree(sa.lpSecurityDescriptor);
+void NamedPipeServer::Serve(HANDLE pipe) {
+  const std::optional<std::string> request = ReadMessage(pipe);
+  if (request && WriteMessage(pipe, Respond(*request))) {
+    FlushFileBuffers(pipe);
   }
+}
+
+std::string NamedPipeServer::Respond(const std::string& request) {
+  const std::lock_guard<std::mutex> lock(callbackMutex_);
+  return callback_(request);
 }
 
 // --- NamedPipeClient ---
@@ -135,41 +218,17 @@ NamedPipeClient::NamedPipeClient(const std::string& pipeName)
 NamedPipeClient::~NamedPipeClient() {}
 
 bool NamedPipeClient::Call(const std::string& request, std::string& response) {
-  HANDLE hPipe;
-
-  // Try to connect, waiting up to 1 second
-  if (!WaitNamedPipeA(pipeName_.c_str(), 1000)) {
+  const UniqueHandle pipe = Connect(pipeName_);
+  if (!pipe || !UseMessageReadMode(pipe.get()) ||
+      !WriteMessage(pipe.get(), request)) {
     return false;
   }
-
-  hPipe = CreateFileA(pipeName_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                      OPEN_EXISTING, 0, NULL);
-
-  if (hPipe == INVALID_HANDLE_VALUE) {
+  std::optional<std::string> reply = ReadMessage(pipe.get());
+  if (!reply) {
     return false;
   }
-
-  DWORD dwMode = PIPE_READMODE_MESSAGE;
-  SetNamedPipeHandleState(hPipe, &dwMode, NULL, NULL);
-
-  DWORD bytesWritten;
-  if (!WriteFile(hPipe, request.c_str(), (DWORD)request.length(), &bytesWritten,
-                 NULL)) {
-    CloseHandle(hPipe);
-    return false;
-  }
-
-  char buffer[4096];
-  DWORD bytesRead;
-  bool success = false;
-  if (ReadFile(hPipe, buffer, sizeof(buffer) - 1, &bytesRead, NULL)) {
-    buffer[bytesRead] = '\0';
-    response = std::string(buffer, bytesRead);
-    success = true;
-  }
-
-  CloseHandle(hPipe);
-  return success;
+  response = std::move(*reply);
+  return true;
 }
 
 }  // namespace IPC

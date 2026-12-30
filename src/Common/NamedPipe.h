@@ -26,12 +26,22 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <atomic>
 #include <functional>
+#include <memory>
+#include <mutex>
 #include <string>
 
 namespace McBopomofo {
 namespace IPC {
 
+struct HandleCloser {
+  void operator()(HANDLE handle) const { CloseHandle(handle); }
+};
+using UniqueHandle = std::unique_ptr<void, HandleCloser>;
+
+// Serves one request and its reply for each connection, one at a time, on a
+// thread of its own.
 class NamedPipeServer {
  public:
   using MessageCallback = std::function<std::string(const std::string&)>;
@@ -39,16 +49,23 @@ class NamedPipeServer {
   NamedPipeServer(const std::string& pipeName, MessageCallback callback);
   ~NamedPipeServer();
 
+  // Clients can connect as soon as this returns.
   void Start();
+  // Returns after the request being served, if any, has been handled.
   void Stop();
 
  private:
   void ServerLoop();
+  void Serve(HANDLE pipe);
+  std::string Respond(const std::string& request);
+  void CancelPipeOperation();
 
   std::string pipeName_;
   MessageCallback callback_;
+  std::mutex callbackMutex_;
+  UniqueHandle listening_;
   HANDLE hThread_;
-  bool running_;
+  std::atomic<bool> running_;
 };
 
 class NamedPipeClient {
