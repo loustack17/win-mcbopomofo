@@ -220,6 +220,17 @@ void LeaveFor(Editor& first, Editor& other, const Interruption& interruption) {
   first.Expect(interruption.left, "text of the editor that lost the focus");
 }
 
+// Typing in the same editor must start afresh after what was left there.
+void EndAsHost(Editor& editor, const Interruption& interruption) {
+  editor.Type(interruption.keys);
+  // Editor::Focus has made the edit control the focus of this thread.
+  EndCompositionAsHost(GetFocus());
+  editor.Expect(interruption.left, "text the ended composition left");
+  editor.Type("cl3{Enter}");
+  editor.Expect(std::wstring(interruption.left) + L"好",
+                "text typed afterwards");
+}
+
 struct ControlClass {
   const char* name;
   const wchar_t* windowClass;
@@ -268,6 +279,14 @@ void AddControlScenarios(std::vector<Scenario>& scenarios,
            first->Focus();
            LeaveFor(*first, *notepad, interruption);
          }});
+    scenarios.push_back({prefix + "host ends " + interruption.name,
+                         [windowClass, interruption] {
+                           ResetInputMethod();
+                           Window window(windowClass);
+                           const auto editor = window.AddEditor();
+                           editor->Focus();
+                           EndAsHost(*editor, interruption);
+                         }});
   }
 }
 
