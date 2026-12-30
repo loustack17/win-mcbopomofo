@@ -5,6 +5,7 @@
 #include <tlhelp32.h>
 #include <windows.h>
 
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 
@@ -27,6 +28,19 @@ constexpr GUID kProfile = {0xa3668853,
                            {0xa9, 0x51, 0xde, 0x1c, 0x8b, 0x4c, 0xa, 0x29}};
 constexpr LANGID kTraditionalChinese = 0x0404;
 constexpr wchar_t kServerName[] = L"McBopomofoServer_x64.exe";
+// No process and thread id combine to this.
+constexpr uint64_t kAnotherProgram = 1;
+
+McBopomofo::IPC::StateUpdatePayload AskServer(const std::string& request) {
+  McBopomofo::IPC::NamedPipeClient client(McBopomofo::IPC::PIPE_NAME);
+  std::string reply;
+  McBopomofo::IPC::StateUpdatePayload state;
+  if (!client.Call(request, reply) ||
+      !McBopomofo::IPC::DeserializeStateUpdate(reply, state)) {
+    throw Failure("the server did not answer");
+  }
+  return state;
+}
 
 void Kill(DWORD processId) {
   const HANDLE process =
@@ -141,15 +155,16 @@ bool Is32BitTextServiceRegistered() {
              nullptr) == ERROR_SUCCESS;
 }
 
-std::string ResetAsAnotherProgram() {
-  McBopomofo::IPC::NamedPipeClient client(McBopomofo::IPC::PIPE_NAME);
-  std::string reply;
-  McBopomofo::IPC::StateUpdatePayload state;
-  if (!client.Call(McBopomofo::IPC::SerializeReset(), reply) ||
-      !McBopomofo::IPC::DeserializeStateUpdate(reply, state)) {
-    throw Failure("the server did not answer the reset");
-  }
-  return state.commitString;
+McBopomofo::IPC::StateUpdatePayload TypeAsAnotherProgram(char character) {
+  McBopomofo::IPC::KeyEventPayload key{};
+  key.vk = std::toupper(character);
+  key.ascii = character;
+  key.clientId = kAnotherProgram;
+  return AskServer(McBopomofo::IPC::SerializeKeyEvent(key));
+}
+
+McBopomofo::IPC::StateUpdatePayload ResetAsAnotherProgram() {
+  return AskServer(McBopomofo::IPC::SerializeReset({kAnotherProgram}));
 }
 
 ServerTraffic::ServerTraffic()

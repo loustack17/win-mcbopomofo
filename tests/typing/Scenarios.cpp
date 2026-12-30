@@ -81,15 +81,33 @@ void KeepsClipboardWhileComposing(Editor& editor) {
   }
 }
 
+void ExpectFromServer(const std::string& actual, const std::string& expected,
+                      const char* what) {
+  if (actual != expected) {
+    throw Failure(std::string(what) + ": expected '" + expected +
+                  "', actual '" + actual + "'");
+  }
+}
+
 // Programs share one server, which must keep what each of them composes apart.
 void KeepsTextWhenAnotherProgramResets(Editor& editor) {
   editor.Type("su3cl");
-  const std::string handedOver = ResetAsAnotherProgram();
+  const std::string handedOver = ResetAsAnotherProgram().commitString;
   editor.Type("3{Enter}");
   editor.Expect(L"你好");
-  if (!handedOver.empty()) {
-    throw Failure("text handed to the other program: '" + handedOver + "'");
-  }
+  ExpectFromServer(handedOver, "", "text handed to the other program");
+}
+
+void KeepsTextWhenAnotherProgramTypes(Editor& editor) {
+  editor.Type("su3cl3");
+  editor.ExpectComposing(L"你好");
+  const auto reply = TypeAsAnotherProgram('j');
+  ExpectFromServer(reply.commitString, "", "text committed to the other");
+  ExpectFromServer(reply.composingBuffer, "ㄨ", "composition of the other");
+  editor.Type("su3{Enter}");
+  editor.Expect(L"你好你");
+  ExpectFromServer(ResetAsAnotherProgram().commitString, "ㄨ",
+                   "text kept for the other program");
 }
 
 void KeepsFastTyping(Editor& editor) {
@@ -170,6 +188,8 @@ std::vector<Typing> TypingScenarios() {
       {"copy and paste while composing", KeepsClipboardWhileComposing},
       {"another program resets mid-syllable",
        KeepsTextWhenAnotherProgramResets},
+      {"another program types mid-composition",
+       KeepsTextWhenAnotherProgramTypes},
       {"fast typing", KeepsFastTyping},
       {"fast typing while the server is busy",
        KeepsFastTypingWhileTheServerIsBusy},

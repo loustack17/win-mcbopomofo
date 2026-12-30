@@ -96,11 +96,12 @@ They do not verify TSF event delivery in LINE or WezTerm; those hosts require
 testing with the installed build and comparing their diagnostic events with
 Windows Terminal.
 
-LINE and WezTerm may fail to output native punctuation and digits after the TIP
-claims a key during testing but the server later declines it. For these hosts
-only, a declined printable ASCII digit or punctuation is synchronously inserted
-through TSF when both the previous and current composition/candidate state are
-empty, no TIP composition exists, and Ctrl, Alt, and Windows keys are absent.
+A host may output nothing when the TIP claims a key during testing but the server
+later declines it. With no composition or candidates, number pad keys are
+therefore never claimed, and a declined printable ASCII digit or punctuation is
+synchronously inserted through TSF when both the previous and current
+composition/candidate state are empty, no TIP composition exists, and Ctrl, Alt,
+and Windows keys are absent.
 The actual key callback reports the key as eaten only after SetText succeeds;
 failure before writing leaves it uneaten. If a later cleanup operation fails,
 the already written key remains eaten to prevent duplicate insertion. Failures
