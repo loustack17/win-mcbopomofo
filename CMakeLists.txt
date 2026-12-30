@@ -91,6 +91,17 @@ target_include_directories(CandidateUsageTest PRIVATE
 target_link_libraries(CandidateUsageTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
 add_test(NAME CandidateUsageTest COMMAND CandidateUsageTest)
 
+# Types into real windows of an installed build and deletes the user data.
+add_executable(TypingTest
+    tests/typing/Desktop.cpp
+    tests/typing/Editors.cpp
+    tests/typing/InputMethod.cpp
+    tests/typing/Keyboard.cpp
+    tests/typing/Scenarios.cpp
+    tests/typing/TypingTest.cpp)
+target_include_directories(TypingTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common)
+target_link_libraries(TypingTest PRIVATE Common advapi32 imm32 ole32 shell32 user32)
+
 add_executable(IpcTest tests/IpcTest.cpp)
 target_include_directories(IpcTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
 target_link_libraries(IpcTest PRIVATE Common gtest_main)

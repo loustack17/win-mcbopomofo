@@ -59,6 +59,27 @@ jobs:
       - name: Build MSI Installer
         run: .\build_msi.ps1
 
+      - name: Type into the Installed Build
+        shell: pwsh
+        timeout-minutes: 20
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./scripts/Invoke-Msi.ps1
+          $msi = (Resolve-Path "dist/Win-McBopomofo-$env:RELEASE_VERSION-Installer.msi").Path
+          # Not uninstalled: that closes every program that has loaded the text
+          # service, the runner's own among them.
+          Invoke-Msi $msi '/i'
+          # Programs started from now on type with the input method.
+          $languages = New-WinUserLanguageList zh-Hant-TW
+          $languages[0].InputMethodTips.Clear()
+          $languages[0].InputMethodTips.Add('0404:{8C9D652A-9B99-4B77-BA9A-3B0F76923B7B}{A3668853-2ED4-4D4B-A951-DE1C8B4C0A29}')
+          $languages.Add('en-US')
+          Set-WinUserLanguageList $languages -Force
+          build/bin/Debug/TypingTest.exe --delete-user-data
+          if ($LASTEXITCODE -ne 0) { throw "Typing test failed with exit code $LASTEXITCODE" }
+
       - name: Upload Artifacts
         uses: actions/upload-artifact@v7
         with:
