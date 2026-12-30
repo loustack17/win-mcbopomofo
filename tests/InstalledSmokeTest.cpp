@@ -43,12 +43,14 @@ enum ExitCode { kPassed, kServerUnreachable, kUnexpectedState, kTimedOut };
 
 constexpr std::chrono::seconds kTimeout(90);
 
-StateUpdatePayload Send(const std::string& request) {
-  // The server creates the next pipe instance only after closing the previous
-  // one. Waiting for it avoids sending a key twice.
+// The server may just have been started, and loads its data before listening.
+void WaitForServer() {
   while (!WaitNamedPipeA(PIPE_NAME, 100)) {
     Sleep(20);
   }
+}
+
+StateUpdatePayload Send(const std::string& request) {
   NamedPipeClient client(PIPE_NAME);
   std::string response;
   StateUpdatePayload state;
@@ -102,6 +104,7 @@ int main() {
     std::_Exit(kTimedOut);
   }).detach();
 
+  WaitForServer();
   Send(SerializeReset());
   Expect("phonetic word", Type("su3cl3").composingBuffer, "你好");
   Expect("commit", Press(VK_RETURN).commitString, "你好");

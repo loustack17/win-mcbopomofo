@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-alpha.12
+
+Test build from the `rust` branch.
+
+- Fix keys that were sometimes lost when typing quickly.
+
 ## 2.0.0-alpha.11
 
 Test build from the `rust` branch.
