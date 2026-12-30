@@ -4,10 +4,37 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "NamedPipe.h"
 
 using namespace McBopomofo::IPC;
+
+namespace {
+
+std::string PipeName(const std::string& test) {
+  return "\\\\.\\pipe\\McBopomofo_" + test + "_" +
+         std::to_string(GetCurrentProcessId());
+}
+
+std::string Echo(const std::string& request) { return "re: " + request; }
+
+// Returns how many of the calls did not get their own reply.
+int CountFailedCalls(const std::string& pipeName, const std::string& caller,
+                     int calls) {
+  NamedPipeClient client(pipeName);
+  int failed = 0;
+  for (int i = 0; i < calls; ++i) {
+    const std::string request = caller + std::to_string(i);
+    std::string response;
+    if (!client.Call(request, response) || response != Echo(request)) {
+      ++failed;
+    }
+  }
+  return failed;
+}
+
+}  // namespace
 
 TEST(PipeTest, BasicCommunication) {
   // Convert string for CreateNamedPipeA
@@ -20,7 +47,6 @@ TEST(PipeTest, BasicCommunication) {
   });
 
   server.Start();
-  std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
   {
     NamedPipeClient client(pipeNameA);
@@ -30,9 +56,6 @@ TEST(PipeTest, BasicCommunication) {
     EXPECT_TRUE(success);
     EXPECT_EQ(response, "world");
   }
-
-  // Small delay to ensure the server loop has time to reset the pipe connection
-  std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
   {
     NamedPipeClient client2(pipeNameA);
@@ -45,14 +68,57 @@ TEST(PipeTest, BasicCommunication) {
   server.Stop();
 }
 
+TEST(PipeTest, CallsInQuickSuccessionAllSucceed) {
+  const std::string pipeName = PipeName("Succession");
+  NamedPipeServer server(pipeName, Echo);
+  server.Start();
+
+  EXPECT_EQ(CountFailedCalls(pipeName, "key", 2000), 0);
+}
+
+TEST(PipeTest, CallsFromSeveralThreadsAllSucceed) {
+  const std::string pipeName = PipeName("Threads");
+  NamedPipeServer server(pipeName, Echo);
+  server.Start();
+
+  std::vector<int> failed(8);
+  std::vector<std::thread> clients;
+  for (size_t i = 0; i < failed.size(); ++i) {
+    clients.emplace_back([&, i] {
+      failed[i] = CountFailedCalls(pipeName, std::to_string(i) + ":", 250);
+    });
+  }
+  for (std::thread& client : clients) {
+    client.join();
+  }
+
+  EXPECT_EQ(failed, std::vector<int>(failed.size(), 0));
+}
+
+TEST(PipeTest, MessagesOfAnyLengthArriveWhole) {
+  const std::string pipeName = PipeName("Length");
+  NamedPipeServer server(pipeName, Echo);
+  server.Start();
+  NamedPipeClient client(pipeName);
+
+  for (const size_t length : {0, 4095, 4096, 4097, 8192, 1000000}) {
+    const std::string request(length, 'a');
+    std::string response;
+    EXPECT_TRUE(client.Call(request, response)) << length;
+    EXPECT_EQ(response, Echo(request)) << length;
+  }
+}
+
 TEST(PipeTest, ClientFailureOnMissingServer) {
   std::string pipeNameA = "\\\\.\\pipe\\McBopomofo_NonExistent_Pipe_" +
                           std::to_string(GetCurrentProcessId());
   NamedPipeClient client(pipeNameA);
   std::string response;
-  // Should fail quickly because of WaitNamedPipe timeout
+  const auto start = std::chrono::steady_clock::now();
   bool success = client.Call("hello", response);
   EXPECT_FALSE(success);
+  EXPECT_LT(std::chrono::steady_clock::now() - start,
+            std::chrono::milliseconds(500));
 }
 
 TEST(PipeTest, ClientFailureOnServerDisconnect) {

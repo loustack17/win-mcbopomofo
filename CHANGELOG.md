@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.11
+
+- Fix keys that were sometimes lost when typing quickly.
+
 ## 1.0.0-beta.10
 
 - Sort candidates of the same length by how often they are explicitly selected, starting from the second selection. Counts persist in `candidate-usage.txt` under the user data directory.
