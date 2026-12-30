@@ -25,7 +25,7 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 
 - Input engine, key handling and input states are Rust (PRs up to #14, all in `rust`).
 - Typing in windows: keys lost while other programs used the input method, text cleared or moved when switching programs, `[數字] 12` or a space left behind, number pad and half-width punctuation without output. In `rust` with PR #16 (2.0.0-alpha.12, CI artifact) and in `master` with PRs #15 and #17. The original brief is `handoff/typing-brief.md`.
-- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). The next version is beta.12: `fix/dictionary-line-endings` brings the LF line ends of the packaged dictionaries from `rust` to `master`. Check on GitHub whether its pull request is merged and released.
+- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). `master` is now at beta.12, not released: PR #18 keeps LF line ends in the packaged dictionaries. Further fixes can join it until the maintainer asks to publish.
 - `tests/typing` types into real windows of the installed MSI, 102 scenarios, run by `fork-ci.yml` on both branches. Both passed all of them on three fresh machines.
 
 Why the label stayed behind: an editor that loses the focus ends the composition itself, before our reset runs, and keeps what it shows. `McBopomofoTIP::OnCompositionTerminated` now asks the server at that moment what should remain and replaces the shown text.
@@ -85,4 +85,4 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 ## Branches the maintainer can delete
 
-`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
+`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
