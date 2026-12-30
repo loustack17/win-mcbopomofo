@@ -17,7 +17,8 @@ use crate::language_data::LanguageData;
 use crate::log::{self, Level};
 use crate::messages::Messages;
 use crate::session::{Effect, SelectionStyle, Session, View};
-use crate::settings::{SelectionAction, SessionSettings, TypingMode};
+use crate::settings::{SelectionAction, SelectionKeys, SessionSettings, Settings, TypingMode};
+use crate::settings_file::SettingsFile;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -182,15 +183,6 @@ pub unsafe extern "C" fn mcb_language_data_set_converter(
     data.set_converter(Box::new(move |text| converter.convert(text)));
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_language_data_set_converter_enabled(
-    data: *mut LanguageData,
-    enabled: bool,
-) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *data }.set_converter_enabled(enabled);
-}
-
 /// C++ keys are `char`, whose signedness depends on the target.
 fn key_byte(key: c_char) -> u8 {
     u8::from_ne_bytes(key.to_ne_bytes())
@@ -235,6 +227,19 @@ pub enum FfiCtrlEnter {
     BrailleAscii,
 }
 
+impl From<Option<OutputForm>> for FfiCtrlEnter {
+    fn from(form: Option<OutputForm>) -> Self {
+        match form {
+            None => Self::Disabled,
+            Some(OutputForm::Readings) => Self::Readings,
+            Some(OutputForm::HtmlRuby) => Self::HtmlRuby,
+            Some(OutputForm::HanyuPinyin) => Self::HanyuPinyin,
+            Some(OutputForm::Braille(Notation::Unicode)) => Self::BrailleUnicode,
+            Some(OutputForm::Braille(Notation::Ascii)) => Self::BrailleAscii,
+        }
+    }
+}
+
 impl From<FfiCtrlEnter> for Option<OutputForm> {
     fn from(behavior: FfiCtrlEnter) -> Self {
         Some(match behavior {
@@ -248,6 +253,7 @@ impl From<FfiCtrlEnter> for Option<OutputForm> {
     }
 }
 
+/// The enums hold only what Rust put there or what C++ names.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 #[allow(
@@ -269,34 +275,136 @@ pub struct FfiSettings {
     space_chooses_candidates: bool,
     orders_by_usage: bool,
     font_annotation: bool,
-    selection_keys: Utf8Slice,
+    selection_keys: SelectionKeys,
     page_size: usize,
     selection_action: SelectionAction,
     vertical_window: bool,
+    candidate_font_size: i32,
+    beep_on_error: bool,
+    shift_toggles_open_close: bool,
+    server_logging: bool,
+    chinese_conversion: bool,
 }
 
-unsafe fn session_settings(settings: FfiSettings) -> SessionSettings {
-    SessionSettings {
-        typing_mode: settings.typing_mode,
-        layout: settings.layout,
-        selects_after_cursor: settings.selects_after_cursor,
-        moves_cursor_after_selection: settings.moves_cursor_after_selection,
-        composes_uppercase_letters: settings.composes_uppercase_letters,
-        escape_clears_all: settings.escape_clears_all,
-        shift_enter_offers_phrases: settings.shift_enter_offers_phrases,
-        ctrl_enter: settings.ctrl_enter.into(),
-        offers_associated_phrases: settings.offers_associated_phrases,
-        half_width_punctuation: settings.half_width_punctuation,
-        repeated_punctuation_cycles: settings.repeated_punctuation_cycles,
-        space_chooses_candidates: settings.space_chooses_candidates,
-        orders_by_usage: settings.orders_by_usage,
-        font_annotation: settings.font_annotation,
-        // SAFETY: The caller upholds the module contract.
-        selection_keys: unsafe { settings.selection_keys.as_bytes() }.to_vec(),
-        page_size: settings.page_size.max(1),
-        selection_action: settings.selection_action,
-        vertical_window: settings.vertical_window,
+impl From<FfiSettings> for Settings {
+    fn from(settings: FfiSettings) -> Self {
+        Self {
+            session: SessionSettings {
+                typing_mode: settings.typing_mode,
+                layout: settings.layout,
+                selects_after_cursor: settings.selects_after_cursor,
+                moves_cursor_after_selection: settings.moves_cursor_after_selection,
+                composes_uppercase_letters: settings.composes_uppercase_letters,
+                escape_clears_all: settings.escape_clears_all,
+                shift_enter_offers_phrases: settings.shift_enter_offers_phrases,
+                ctrl_enter: settings.ctrl_enter.into(),
+                offers_associated_phrases: settings.offers_associated_phrases,
+                half_width_punctuation: settings.half_width_punctuation,
+                repeated_punctuation_cycles: settings.repeated_punctuation_cycles,
+                space_chooses_candidates: settings.space_chooses_candidates,
+                orders_by_usage: settings.orders_by_usage,
+                font_annotation: settings.font_annotation,
+                selection_keys: settings.selection_keys,
+                page_size: settings.page_size.max(1),
+                selection_action: settings.selection_action,
+                vertical_window: settings.vertical_window,
+            },
+            candidate_font_size: settings.candidate_font_size,
+            beep_on_error: settings.beep_on_error,
+            shift_toggles_open_close: settings.shift_toggles_open_close,
+            server_logging: settings.server_logging,
+            chinese_conversion: settings.chinese_conversion,
+        }
     }
+}
+
+impl From<&Settings> for FfiSettings {
+    fn from(settings: &Settings) -> Self {
+        let session = &settings.session;
+        Self {
+            typing_mode: session.typing_mode,
+            layout: session.layout,
+            selects_after_cursor: session.selects_after_cursor,
+            moves_cursor_after_selection: session.moves_cursor_after_selection,
+            composes_uppercase_letters: session.composes_uppercase_letters,
+            escape_clears_all: session.escape_clears_all,
+            shift_enter_offers_phrases: session.shift_enter_offers_phrases,
+            ctrl_enter: session.ctrl_enter.into(),
+            offers_associated_phrases: session.offers_associated_phrases,
+            half_width_punctuation: session.half_width_punctuation,
+            repeated_punctuation_cycles: session.repeated_punctuation_cycles,
+            space_chooses_candidates: session.space_chooses_candidates,
+            orders_by_usage: session.orders_by_usage,
+            font_annotation: session.font_annotation,
+            selection_keys: session.selection_keys,
+            page_size: session.page_size,
+            selection_action: session.selection_action,
+            vertical_window: session.vertical_window,
+            candidate_font_size: settings.candidate_font_size,
+            beep_on_error: settings.beep_on_error,
+            shift_toggles_open_close: settings.shift_toggles_open_close,
+            server_logging: settings.server_logging,
+            chinese_conversion: settings.chinese_conversion,
+        }
+    }
+}
+
+/// What a user without a settings file gets.
+#[unsafe(no_mangle)]
+pub extern "C" fn mcb_settings_default() -> FfiSettings {
+    FfiSettings::from(&Settings::default())
+}
+
+/// The keys in the order of the candidates they select.
+#[unsafe(no_mangle)]
+pub extern "C" fn mcb_selection_keys(keys: SelectionKeys) -> Utf8Slice {
+    Utf8Slice::new(keys.as_str())
+}
+
+/// An empty user directory keeps no settings file.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_settings_file_new(user_directory: Utf8Slice) -> *mut SettingsFile {
+    // SAFETY: The caller upholds the module contract.
+    let directory = unsafe { user_directory.as_str() }.filter(|path| !path.is_empty());
+    Box::into_raw(Box::new(SettingsFile::new(directory.map(Path::new))))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_settings_file_free(file: *mut SettingsFile) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(file) };
+}
+
+/// Fills in the settings of the file. Returns false, filling in those of the
+/// last successful read, if it cannot be read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_settings_file_read(
+    file: *mut SettingsFile,
+    settings: *mut FfiSettings,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let file = unsafe { &mut *file };
+    let is_current = file.read();
+    // SAFETY: The caller passes a place for the settings.
+    unsafe { settings.write(file.values().into()) };
+    is_current
+}
+
+/// Returns false, leaving the file as it was, if it cannot be saved.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_settings_file_write(
+    file: *mut SettingsFile,
+    settings: *const FfiSettings,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    let (file, settings) = unsafe { (&mut *file, *settings) };
+    file.write(&settings.into()).is_ok()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_settings_file_has_changed(file: *const SettingsFile) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &*file }.has_changed()
 }
 
 /// Templates in which `%s` and `%d` stand for what is filled in.
@@ -486,9 +594,10 @@ pub unsafe extern "C" fn mcb_session_configure(
 ) {
     // SAFETY: The caller upholds the module contract.
     let data = unsafe { &mut *data };
+    let settings = Settings::from(settings);
+    data.set_converter_enabled(settings.chinese_conversion);
     // SAFETY: The caller upholds the module contract.
-    let effects =
-        unsafe { (*session).configure(data.sources(Timestamp::now()), session_settings(settings)) };
+    let effects = unsafe { (*session).configure(data.sources(Timestamp::now()), settings.session) };
     data.carry_out_phrase_edits(&effects);
     receiver.send_all(&effects);
 }
@@ -597,5 +706,19 @@ pub unsafe extern "C" fn mcb_session_view(
     unsafe { (receiver.receive)(receiver.context, FfiView::new(&view)) };
     for candidate in view.candidates {
         candidates.send(candidate);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::every_setting_changed;
+
+    #[test]
+    fn settings_cross_the_boundary_unchanged() {
+        for settings in [Settings::default(), every_setting_changed()] {
+            let crossed = Settings::from(FfiSettings::from(&settings));
+            assert_eq!(crossed, settings);
+        }
     }
 }

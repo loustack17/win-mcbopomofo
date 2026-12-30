@@ -46,7 +46,6 @@
 #include "NamedPipe.h"
 #include "PathCompat.h"
 #include "RustCore.h"
-#include "Settings.h"
 #include "SettingsApp.h"
 #include "TooltipWindow.h"
 #include "UIInterface.h"
@@ -258,7 +257,7 @@ std::string NormalizeProcessName(std::string value) {
 }
 
 std::filesystem::path DisabledAppsPath(const std::string& userDir) {
-  return std::filesystem::path(userDir) / kDisabledAppsFilename;
+  return std::filesystem::path(Utf8ToUtf16(userDir)) / kDisabledAppsFilename;
 }
 
 void EnsureDisabledAppsFile(const std::filesystem::path& path) {
@@ -271,7 +270,7 @@ void EnsureDisabledAppsFile(const std::filesystem::path& path) {
   std::ofstream file(path);
   if (!file) {
     FCITX_MCBOPOMOFO_INFO()
-        << "Failed to create disabled apps file: " << path.string();
+        << "Failed to create disabled apps file: " << Utf16ToUtf8(path.wstring());
     return;
   }
 
@@ -279,7 +278,7 @@ void EnsureDisabledAppsFile(const std::filesystem::path& path) {
   for (const char* app : kDefaultDisabledApps) {
     file << app << "\n";
   }
-  FCITX_MCBOPOMOFO_INFO() << "Created disabled apps file: " << path.string();
+  FCITX_MCBOPOMOFO_INFO() << "Created disabled apps file: " << Utf16ToUtf8(path.wstring());
 }
 
 bool IsProcessDisabledByList(const std::filesystem::path& path,
@@ -331,7 +330,7 @@ void ApplyDarkThemeToWindow(HWND hwnd) {
 }
 
 void LogDataFileStatus(const char* label, const std::filesystem::path& path) {
-  FCITX_MCBOPOMOFO_INFO() << label << ": " << path.string()
+  FCITX_MCBOPOMOFO_INFO() << label << ": " << Utf16ToUtf8(path.wstring())
                           << ", exists: " << std::filesystem::exists(path);
 }
 
@@ -477,79 +476,6 @@ static InputController::LocalizedStrings LoadInputStrings() {
   strings.excludePrompt = LoadLocalizedString(IDS_EXCLUDE_PROMPT);
   return strings;
 }
-
-class WatchedFile {
- public:
-  explicit WatchedFile(std::filesystem::path path) : path_(std::move(path)) {
-    Refresh();
-  }
-
-  const std::filesystem::path& Path() const { return path_; }
-
-  bool HasChanged() {
-    bool currentExists = std::filesystem::exists(path_);
-    std::filesystem::file_time_type currentWriteTime{};
-    if (currentExists) {
-      std::error_code ec;
-      currentWriteTime = std::filesystem::last_write_time(path_, ec);
-      if (ec) {
-        currentExists = false;
-        currentWriteTime = {};
-      }
-    }
-
-    bool changed = currentExists != exists_ ||
-                   (currentExists && currentWriteTime != lastWriteTime_);
-    exists_ = currentExists;
-    lastWriteTime_ = currentWriteTime;
-    return changed;
-  }
-
- private:
-  void Refresh() {
-    exists_ = std::filesystem::exists(path_);
-    if (exists_) {
-      std::error_code ec;
-      lastWriteTime_ = std::filesystem::last_write_time(path_, ec);
-      if (ec) {
-        exists_ = false;
-        lastWriteTime_ = {};
-      }
-    }
-  }
-
-  std::filesystem::path path_;
-  bool exists_ = false;
-  std::filesystem::file_time_type lastWriteTime_{};
-};
-
-class ServerFileReloader {
- public:
-  ServerFileReloader(std::filesystem::path settingsPath,
-                     std::function<void()> reloadSettings,
-                     std::function<void()> reloadUserPhrases)
-      : settingsFile_(std::move(settingsPath)),
-        reloadSettings_(std::move(reloadSettings)),
-        reloadUserPhrases_(std::move(reloadUserPhrases)) {}
-
-  void LogWatchedFiles() const {
-    FCITX_MCBOPOMOFO_INFO()
-        << "Watching settings file: " << settingsFile_.Path().string();
-  }
-
-  void Check() {
-    if (settingsFile_.HasChanged()) {
-      FCITX_MCBOPOMOFO_INFO() << "Settings file changed; reloading settings.";
-      reloadSettings_();
-    }
-    reloadUserPhrases_();
-  }
-
- private:
-  WatchedFile settingsFile_;
-  std::function<void()> reloadSettings_;
-  std::function<void()> reloadUserPhrases_;
-};
 
 #define IDM_SETTINGS 1003
 #define IDM_OPEN_USER_PHRASES 1004
@@ -748,8 +674,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   controller.setDataDirectory(exeDir / "data");
 
-  Settings settings;
-  settings.applyTo(controller);
+  const SettingsFileHandle settingsFile = OpenSettingsFile(userDir);
+  McbSettings settings = mcb_settings_default();
+  const std::string settingsPath = userDir + "\\mcbopomofo.ini";
+
+  // An unreadable file leaves the settings of the last successful read.
+  auto applySettings = [&]() {
+    mcb_settings_file_read(settingsFile.get(), &settings);
+    controller.applySettings(settings);
+    SetServerLoggingEnabled(settings.serverLogging);
+    FCITX_MCBOPOMOFO_INFO() << "Settings applied: ChineseConversionEnabled="
+                            << settings.chineseConversion;
+  };
+  applySettings();
   controller.setCandidateWindowColors(ReadCandidateWindowColors());
   std::mutex reloadMutex;
 
@@ -758,11 +695,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   HWND hwndTray = nullptr;
 
   auto reloadSettings = [&]() {
-    FCITX_MCBOPOMOFO_INFO()
-        << "Reloading settings from: "
-        << (std::filesystem::path(userDir) / "mcbopomofo.ini").string();
-    settings.load();
-    settings.applyTo(controller);
+    FCITX_MCBOPOMOFO_INFO() << "Reloading settings from: " << settingsPath;
+    applySettings();
     controller.setCandidateWindowColors(ReadCandidateWindowColors());
     controller.refreshUI();
     popupController.SetState(ui.currentState);
@@ -776,21 +710,23 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   };
   g_SaveServerLoggingEnabledCallback = [&](bool enabled) {
     std::lock_guard<std::mutex> lock(reloadMutex);
-    settings.setServerLoggingEnabled(enabled);
-    settings.save();
+    // Only the logging switch is changed, on top of what the file holds now.
+    McbSettings current{};
+    if (mcb_settings_file_read(settingsFile.get(), &current)) {
+      current.serverLogging = enabled;
+      mcb_settings_file_write(settingsFile.get(), &current);
+    }
   };
 
-  ServerFileReloader fileReloader(
-      std::filesystem::path(userDir) / "mcbopomofo.ini",
-      [&]() {
-        std::lock_guard<std::mutex> lock(reloadMutex);
-        reloadSettings();
-      },
-      [&]() {
-        std::lock_guard<std::mutex> lock(reloadMutex);
-        mcb_language_data_reload_user_files(languageData.get());
-      });
-  fileReloader.LogWatchedFiles();
+  auto reloadChangedFiles = [&]() {
+    std::lock_guard<std::mutex> lock(reloadMutex);
+    if (mcb_settings_file_has_changed(settingsFile.get())) {
+      FCITX_MCBOPOMOFO_INFO() << "Settings file changed; reloading settings.";
+      reloadSettings();
+    }
+    mcb_language_data_reload_user_files(languageData.get());
+  };
+  FCITX_MCBOPOMOFO_INFO() << "Watching settings file: " << settingsPath;
 
   FCITX_MCBOPOMOFO_INFO() << "Starting Named Pipe server at " << IPC::PIPE_NAME;
 
@@ -909,7 +845,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (IPC::IsGetSettingsCommand(req)) {
       FCITX_MCBOPOMOFO_INFO() << "IPC Recv: GET_SETTINGS";
       IPC::ClientSettingsPayload payload;
-      payload.shiftToggleOpenClose = settings.shiftToggleOpenClose();
+      payload.shiftToggleOpenClose = settings.shiftToggleOpenClose;
       return IPC::SerializeClientSettings(payload);
     }
 
@@ -965,7 +901,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     DWORD waitResult =
         MsgWaitForMultipleObjects(0, nullptr, FALSE, 1000, QS_ALLINPUT);
     if (waitResult == WAIT_TIMEOUT) {
-      fileReloader.Check();
+      reloadChangedFiles();
       continue;
     }
 

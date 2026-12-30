@@ -69,7 +69,6 @@ void mcb_language_data_load_model(void* data, McbUtf8Slice path);
 bool mcb_language_data_is_model_loaded(const void* data);
 void mcb_language_data_reload_user_files(void* data);
 void mcb_language_data_set_converter(void* data, McbTextConverter converter);
-void mcb_language_data_set_converter_enabled(void* data, bool enabled);
 
 enum McbKeyboardLayout {
   kMcbLayoutStandard,
@@ -119,6 +118,14 @@ enum McbSelectionAction {
   kMcbSelectionActionHl,
 };
 
+enum McbSelectionKeys {
+  kMcbKeysDigits,
+  kMcbKeysHomeRow,
+  kMcbKeysBottomRow,
+};
+
+// Everything the settings file holds. Start from mcb_settings_default, and give
+// the enums only the values named above.
 struct McbSettings {
   McbTypingMode typingMode;
   McbKeyboardLayout layout;
@@ -134,11 +141,29 @@ struct McbSettings {
   bool spaceChoosesCandidates;
   bool ordersByUsage;
   bool fontAnnotation;
-  McbUtf8Slice selectionKeys;
+  McbSelectionKeys selectionKeys;
   size_t pageSize;
   McbSelectionAction selectionAction;
   bool verticalWindow;
+  int32_t candidateFontSize;
+  bool beepOnError;
+  bool shiftToggleOpenClose;
+  bool serverLogging;
+  bool chineseConversion;
 };
+
+McbSettings mcb_settings_default();
+McbUtf8Slice mcb_selection_keys(McbSelectionKeys keys);
+
+// The settings file of the user directory. An empty directory keeps no file.
+void* mcb_settings_file_new(McbUtf8Slice userDirectory);
+void mcb_settings_file_free(void* file);
+// Returns false, filling in the settings of the last successful read, if the
+// file cannot be read.
+bool mcb_settings_file_read(void* file, McbSettings* settings);
+// Changes only what differs from the file. Returns false if it cannot be saved.
+bool mcb_settings_file_write(void* file, const McbSettings* settings);
+bool mcb_settings_file_has_changed(const void* file);
 
 // Templates in which %s and %d stand for what is filled in.
 struct McbMessages {
@@ -262,6 +287,13 @@ inline McbTextReceiver AppendTo(std::vector<std::string>& output) {
                 text.data, text.length);
           },
           &output};
+}
+
+using SettingsFileHandle = std::unique_ptr<void, void (*)(void*)>;
+
+inline SettingsFileHandle OpenSettingsFile(const std::string& userDirectory) {
+  return {mcb_settings_file_new(ToSlice(userDirectory)),
+          &mcb_settings_file_free};
 }
 
 using LanguageDataHandle = std::shared_ptr<void>;

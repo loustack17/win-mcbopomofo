@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::annotation::{AnnotationDatabase, Annotator};
+use crate::composed_text::OutputForm;
 use crate::dictionary::{Dictionary, DictionaryFile};
 use crate::icu::Timestamp;
+use crate::keyboard_layout::KeyboardLayout;
 use crate::phrase_table::HEADER;
+use crate::settings::{SelectionAction, SelectionKeys, SessionSettings, Settings, TypingMode};
 
 /// The moment at which text is composed: 14 July 2022.
 pub const NOW: Timestamp = Timestamp::from_millis(1_657_772_432_000.0);
@@ -109,5 +112,36 @@ impl TemporaryDirectory {
 impl Drop for TemporaryDirectory {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Settings in which every value differs from the default.
+pub fn every_setting_changed() -> Settings {
+    Settings {
+        session: SessionSettings {
+            typing_mode: TypingMode::PlainBopomofo,
+            layout: KeyboardLayout::ETen26,
+            selects_after_cursor: true,
+            moves_cursor_after_selection: true,
+            composes_uppercase_letters: true,
+            escape_clears_all: true,
+            shift_enter_offers_phrases: false,
+            ctrl_enter: Some(OutputForm::HtmlRuby),
+            offers_associated_phrases: true,
+            half_width_punctuation: true,
+            repeated_punctuation_cycles: true,
+            space_chooses_candidates: false,
+            orders_by_usage: false,
+            font_annotation: true,
+            selection_keys: SelectionKeys::BottomRow,
+            page_size: 4,
+            selection_action: SelectionAction::Hl,
+            vertical_window: true,
+        },
+        candidate_font_size: 24,
+        beep_on_error: false,
+        shift_toggles_open_close: false,
+        server_logging: true,
+        chinese_conversion: true,
     }
 }

@@ -195,7 +195,7 @@ fn marking_status(length: usize, reading: &str, marked: &str, words: Words) -> M
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputForm {
     Readings,
     HtmlRuby,

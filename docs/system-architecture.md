@@ -23,7 +23,7 @@ Main responsibilities:
 
 - Start `NamedPipeServer`.
 - Create `InputController`, which owns the input session.
-- Load and apply `Settings`.
+- Read the settings file and pass its settings to `InputController`.
 - Monitor configuration and user phrase files on the file system, and reload the
   affected runtime data when those files change.
 - Receive key event / select candidate / reload / reset commands from the Client.
@@ -36,9 +36,11 @@ The Server itself can be divided into three layers:
   The input method logic: composing, candidate and menu keys, highlight and page, punctuation, special modes, and state transitions. It returns what has to happen outside of it as a list of effects.
 - `LanguageData` (Rust, `rust/src/language_data.rs`)
   Owns the dictionary, the Bopomofo font annotation databases and the user files. It loads them from the data and user directories, reloads user files that change, and carries out the session's requests to add or exclude a phrase. The server log is also written in Rust (`rust/src/log.rs`).
+- `SettingsFile` (Rust, `rust/src/settings_file.rs`)
+  Reads and writes `mcbopomofo.ini`, for the Server and `ConfigApp`. Writing changes only the settings that differ and keeps the rest of the file.
 - `InputController`
   The C++ layer around the session, responsible for:
-    - Passing keys, clicks, resets and settings to the session.
+    - Passing keys, clicks, resets and all settings at once to the session.
     - Performing its effects after the call has returned: committing, beeping and opening dictionary services.
     - Converting the session's view into `IPC::StateUpdatePayload`.
     - OpenCC set-up and the candidate window settings.
@@ -81,7 +83,7 @@ Located in `src/ConfigApp/main.cpp`.
 
 Main responsibilities:
 
-- Read and write `Settings`.
+- Read and write the settings file through `SettingsFile`.
 - Display the Win32 GUI.
 - Notify the Server to reload settings via `IPC::SerializeReloadSettings()` after saving.
 

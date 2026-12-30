@@ -36,7 +36,6 @@ add_executable(McBopomofoServer
     CandidateWindowColors.cpp
     InputController.cpp
     WindowsKeyBridge.cpp
-    Settings.cpp
     SettingsApp.cpp
     TooltipWindow.cpp
 )

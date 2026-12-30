@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0-alpha.15
+
+Test build from the `rust` branch.
+
+- The settings window no longer undoes what you switched from the language bar while it was open.
+- Settings and the list of disabled programs now work when the Windows user name has characters other than ASCII, such as Chinese.
+- Settings stay in effect while another program locks the settings file, instead of falling back to the defaults.
+
 ## 2.0.0-alpha.14
 
 Test build from the `rust` branch.

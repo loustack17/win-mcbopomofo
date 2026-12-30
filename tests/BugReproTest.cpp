@@ -68,7 +68,14 @@ class BugReproTest : public ::testing::Test {
     data = OpenLanguageData(Utf8Path(root_ / "data"), Utf8Path(root_ / "user"));
     controller =
         std::make_unique<InputController>(data, ui.get(), TestStrings());
-    controller->setChineseConversionEnabled(true);
+    set(&McbSettings::chineseConversion, true);
+  }
+
+  template <typename Value>
+  void set(Value McbSettings::* setting, Value value) {
+    McbSettings settings = controller->settings();
+    settings.*setting = value;
+    controller->applySettings(settings);
   }
 
   void write(const std::string& name, const std::string& content) const {
@@ -220,7 +227,7 @@ class DirectPunctuationTest : public BugReproTest {
 
   void reopen() {
     open();
-    controller->setChooseCandidateUsingSpace(false);
+    set(&McbSettings::spaceChoosesCandidates, false);
   }
 
   void typeNi() {
@@ -240,7 +247,7 @@ class DirectPunctuationTest : public BugReproTest {
     write("data/bpmfvs-variants.txt", kSortedHeader + variantRows);
     write("data/bpmfvs-pua.txt", kSortedHeader + puaRows);
     reopen();
-    controller->setBopomofoFontAnnotationSupportEnabled(true);
+    set(&McbSettings::fontAnnotation, true);
   }
 
   Key shiftedLetter(char letter) {
@@ -272,42 +279,60 @@ class DirectPunctuationTest : public BugReproTest {
 
 TEST_F(DirectPunctuationTest,
        StandaloneHalfWidthPunctuationCommitsImmediately) {
-  controller->setHalfWidthPunctuationEnabled(true);
+  set(&McbSettings::halfWidthPunctuation, true);
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_EQ(ui->committedString, ",");
   EXPECT_TRUE(isEmptyShown());
 }
 
 TEST_F(DirectPunctuationTest, RepeatedPunctuationSelectionKeepsComposition) {
-  controller->setRepeatedPunctuationToSelectCandidateEnabled(true);
+  set(&McbSettings::repeatedPunctuationCycles, true);
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_TRUE(ui->committedString.empty());
   EXPECT_EQ(ui->lastState.composingBuffer, "，");
 }
 
 TEST_F(DirectPunctuationTest, CandidateSpaceStillPagesCandidates) {
-  controller->setChooseCandidateUsingSpace(true);
+  set(&McbSettings::spaceChoosesCandidates, true);
   composeChinese();
   EXPECT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE, false, false)));
   EXPECT_TRUE(ui->committedString.empty());
   EXPECT_FALSE(ui->lastState.candidates.empty());
 }
 
+const char* LayoutName(McbKeyboardLayout layout) {
+  switch (layout) {
+    case kMcbLayoutStandard:
+      return "Standard";
+    case kMcbLayoutETen:
+      return "ETen";
+    case kMcbLayoutHsu:
+      return "Hsu";
+    case kMcbLayoutETen26:
+      return "ETen26";
+    case kMcbLayoutIBM:
+      return "IBM";
+    case kMcbLayoutHanyuPinyin:
+      return "HanyuPinyin";
+  }
+  return "";
+}
+
 class KeyboardLayoutTest
     : public DirectPunctuationTest,
-      public ::testing::WithParamInterface<KeyboardLayout> {
+      public ::testing::WithParamInterface<McbKeyboardLayout> {
  protected:
   void SetUp() override {
     DirectPunctuationTest::SetUp();
-    controller->setKeyboardLayout(GetParam());
+    set(&McbSettings::layout, GetParam());
   }
 
   std::string literalDigits() const {
-    if (GetParam() == KeyboardLayout::Standard ||
-        GetParam() == KeyboardLayout::IBM) {
+    if (GetParam() == kMcbLayoutStandard ||
+        GetParam() == kMcbLayoutIBM) {
       return "";
     }
-    return GetParam() == KeyboardLayout::ETen ? "56" : "0123456789";
+    return GetParam() == kMcbLayoutETen ? "56" : "0123456789";
   }
 
   Key digitKey(char digit) {
@@ -317,19 +342,19 @@ class KeyboardLayoutTest
     return mapIpcKey(payload);
   }
 
-  static std::string keysForNi(KeyboardLayout layout) {
+  static std::string keysForNi(McbKeyboardLayout layout) {
     switch (layout) {
-      case KeyboardLayout::Standard:
+      case kMcbLayoutStandard:
         return "su3";
-      case KeyboardLayout::ETen:
+      case kMcbLayoutETen:
         return "ne3";
-      case KeyboardLayout::Hsu:
+      case kMcbLayoutHsu:
         return "nef";
-      case KeyboardLayout::ETen26:
+      case kMcbLayoutETen26:
         return "nej";
-      case KeyboardLayout::IBM:
+      case kMcbLayoutIBM:
         return "7a,";
-      case KeyboardLayout::HanyuPinyin:
+      case kMcbLayoutHanyuPinyin:
         return "ni3";
     }
     return "";
@@ -346,7 +371,7 @@ class KeyboardLayoutTest
 };
 
 TEST_P(KeyboardLayoutTest, UppercaseSettingCommitsAllLettersFromEmptyState) {
-  controller->setPutLowercaseLettersToComposingBuffer(false);
+  set(&McbSettings::composesUppercaseLetters, false);
   for (char letter = 'A'; letter <= 'Z'; ++letter) {
     SCOPED_TRACE(letter);
     ASSERT_TRUE(controller->handleKey(shiftedLetter(letter)));
@@ -356,7 +381,7 @@ TEST_P(KeyboardLayoutTest, UppercaseSettingCommitsAllLettersFromEmptyState) {
 }
 
 TEST_P(KeyboardLayoutTest, LowercaseSettingCommitsAllLettersFromEmptyState) {
-  controller->setPutLowercaseLettersToComposingBuffer(true);
+  set(&McbSettings::composesUppercaseLetters, true);
   for (char letter = 'A'; letter <= 'Z'; ++letter) {
     SCOPED_TRACE(letter);
     ASSERT_TRUE(controller->handleKey(shiftedLetter(letter)));
@@ -375,7 +400,7 @@ TEST_P(KeyboardLayoutTest, OrdinaryChineseInputStillCommits) {
 }
 
 TEST_P(KeyboardLayoutTest, TopRowDigitsCommitInPlainBopomofoMode) {
-  controller->setInputMode(InputMode::PlainBopomofo);
+  set(&McbSettings::typingMode, kMcbPlainBopomofo);
   for (char digit : literalDigits()) {
     SCOPED_TRACE(digit);
     ASSERT_TRUE(controller->handleKey(digitKey(digit)));
@@ -387,24 +412,24 @@ TEST_P(KeyboardLayoutTest, TopRowDigitsCommitInPlainBopomofoMode) {
 
 INSTANTIATE_TEST_SUITE_P(
     AllLayouts, KeyboardLayoutTest,
-    ::testing::Values(KeyboardLayout::Standard, KeyboardLayout::ETen,
-                      KeyboardLayout::Hsu, KeyboardLayout::ETen26,
-                      KeyboardLayout::IBM, KeyboardLayout::HanyuPinyin),
-    [](const ::testing::TestParamInfo<KeyboardLayout>& info) {
-      return std::string(KeyboardLayoutName(info.param));
+    ::testing::Values(kMcbLayoutStandard, kMcbLayoutETen, kMcbLayoutHsu,
+                      kMcbLayoutETen26, kMcbLayoutIBM,
+                      kMcbLayoutHanyuPinyin),
+    [](const ::testing::TestParamInfo<McbKeyboardLayout>& info) {
+      return std::string(LayoutName(info.param));
     });
 
 TEST_F(DirectPunctuationTest, EnteringPinyinRemovesOnlyTheUnfinishedReading) {
   controller->handleKey(Key::asciiKey('s'));
   ASSERT_EQ(ui->lastState.composingBuffer, "ㄋ");
-  controller->setKeyboardLayout(KeyboardLayout::HanyuPinyin);
+  set(&McbSettings::layout, kMcbLayoutHanyuPinyin);
   EXPECT_EQ(ui->lastState.composingBuffer, "");
 
-  controller->setKeyboardLayout(KeyboardLayout::Standard);
+  set(&McbSettings::layout, kMcbLayoutStandard);
   composeChinese();
   controller->handleKey(Key::asciiKey('s'));
   ASSERT_EQ(ui->lastState.composingBuffer, "你ㄋ");
-  controller->setKeyboardLayout(KeyboardLayout::HanyuPinyin);
+  set(&McbSettings::layout, kMcbLayoutHanyuPinyin);
   EXPECT_EQ(ui->lastState.composingBuffer, "你");
   EXPECT_TRUE(ui->committedString.empty());
 }
@@ -459,14 +484,6 @@ TEST(WindowsKeyBridgeTest, TypedCharactersKeepTheirOrigin) {
   EXPECT_FALSE(exclamation.isFromNumberPad);
 }
 
-TEST_F(DirectPunctuationTest, UnknownCtrlEnterSettingCountsAsDisabled) {
-  controller->setCtrlEnterKeyBehavior(static_cast<KeyHandlerCtrlEnter>(99));
-  composeChinese();
-  EXPECT_FALSE(
-      controller->handleKey(Key::asciiKey(Key::RETURN, false, /*ctrl=*/true)));
-  EXPECT_TRUE(ui->committedString.empty());
-}
-
 TEST_F(DirectPunctuationTest, MarkedPhraseReachesTheUserPhrases) {
   composeChinese();
   for (char key : std::string("su3")) {
@@ -487,8 +504,8 @@ TEST_F(DirectPunctuationTest, CandidateUsageIsSavedUnderANonAsciiPath) {
   std::filesystem::remove_all(directory);
   std::filesystem::create_directories(directory);
   controller->setCandidateUsagePath(directory / "candidate-usage.txt");
-  controller->setCandidateUsageOrderEnabled(true);
-  controller->setChooseCandidateUsingSpace(true);
+  set(&McbSettings::ordersByUsage, true);
+  set(&McbSettings::spaceChoosesCandidates, true);
   composeChinese();
   ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE)));
   controller->selectCandidate(0);
@@ -500,7 +517,7 @@ TEST_F(DirectPunctuationTest, UserPhraseWinsAndExcludedPhraseIsNotOffered) {
   write("user/user.txt", "妮 ㄋㄧˇ\n");
   write("user/exclude.txt", "妳 ㄋㄧˇ\n");
   reopen();
-  controller->setChooseCandidateUsingSpace(true);
+  set(&McbSettings::spaceChoosesCandidates, true);
   typeNi();
   EXPECT_EQ(ui->lastState.composingBuffer, "妮");
   ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE)));
