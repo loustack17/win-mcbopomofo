@@ -11,7 +11,7 @@ use crate::composed_text::OutputForm;
 use crate::dictionary::DictionaryFile;
 use crate::key::{self, KeyName};
 use crate::keyboard_layout::KeyboardLayout;
-use crate::settings::{SelectionAction, TypingMode};
+use crate::settings::{SelectionAction, SelectionKeys, TypingMode};
 use crate::test_support::{NOW, TemporaryDirectory, dictionary_from};
 
 const MODEL: &str = "\
@@ -359,7 +359,7 @@ fn selection_action_keys_move_the_highlight() {
     ] {
         let mut harness = Harness::new(MODEL);
         harness.set(|settings| {
-            settings.selection_keys = b"asdfghjkl".to_vec();
+            settings.selection_keys = SelectionKeys::HomeRow;
             settings.selection_action = action;
         });
         harness.keys(HAO);

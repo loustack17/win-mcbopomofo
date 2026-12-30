@@ -67,26 +67,6 @@ McbKey ToRustKey(const Key& key) {
           key.isFromNumberPad};
 }
 
-// The value comes from the settings file, so it may be none of the known ones,
-// which Rust must not receive.
-McbCtrlEnter ToRustCtrlEnter(KeyHandlerCtrlEnter behavior) {
-  switch (behavior) {
-    case KeyHandlerCtrlEnter::OutputBpmfReadings:
-      return kMcbCtrlEnterReadings;
-    case KeyHandlerCtrlEnter::OutputHTMLRubyText:
-      return kMcbCtrlEnterHtmlRuby;
-    case KeyHandlerCtrlEnter::OutputHanyuPinyin:
-      return kMcbCtrlEnterHanyuPinyin;
-    case KeyHandlerCtrlEnter::OutputTaiwanBrailleUnicode:
-      return kMcbCtrlEnterBrailleUnicode;
-    case KeyHandlerCtrlEnter::OutputTaiwanBrailleAscii:
-      return kMcbCtrlEnterBrailleAscii;
-    case KeyHandlerCtrlEnter::Disabled:
-      break;
-  }
-  return kMcbCtrlEnterDisabled;
-}
-
 IPC::CandidateSelectionStyle ToSelectionStyle(McbSelectionStyle style) {
   switch (style) {
     case kMcbSelectWithShiftDigits:
@@ -131,9 +111,7 @@ InputController::InputController(LanguageDataHandle languageData,
        ToSlice(strings.fontAnnotationTooltipAdvanced), ToSlice(strings.boost),
        ToSlice(strings.exclude), ToSlice(strings.cancel),
        ToSlice(strings.boostPrompt), ToSlice(strings.excludePrompt)});
-  settings_.shiftEnterOffersPhrases = true;
-  settings_.spaceChoosesCandidates = true;
-  applySettings_();
+  applySettings(settings_);
 }
 
 void InputController::setDataDirectory(const std::filesystem::path& dataDir) {
@@ -154,10 +132,7 @@ void InputController::setDataDirectory(const std::filesystem::path& dataDir) {
 void InputController::offerChineseConversion_() {
   mcb_language_data_set_converter(languageData_.get(),
                                   {&convertToSimplified_, this});
-  // Off until the settings turn it on.
-  setChineseConversionEnabled(false);
-  FCITX_MCBOPOMOFO_INFO()
-      << "Chinese conversion is available; default state is disabled.";
+  FCITX_MCBOPOMOFO_INFO() << "Chinese conversion is available.";
 }
 
 void InputController::convertToSimplified_(void* controller, McbUtf8Slice text,
@@ -172,11 +147,6 @@ void InputController::convertToSimplified_(void* controller, McbUtf8Slice text,
   } catch (...) {
   }
   output.receive(output.context, ToSlice(result));
-}
-
-void InputController::setChineseConversionEnabled(bool enabled) {
-  mcb_language_data_set_converter_enabled(languageData_.get(), enabled);
-  FCITX_MCBOPOMOFO_INFO() << "Chinese conversion set to: " << enabled;
 }
 
 void InputController::setCandidateUsagePath(const std::filesystem::path& path) {
@@ -252,7 +222,7 @@ void InputController::perform_(const Effect& effect) {
       if (ui_) ui_->commitString(effect.text);
       break;
     case kMcbBeep:
-      if (beepOnError_) {
+      if (settings_.beepOnError) {
         MessageBeep(MB_ICONHAND);
       }
       break;
@@ -265,97 +235,12 @@ void InputController::perform_(const Effect& effect) {
   }
 }
 
-void InputController::applySettings_() {
-  settings_.selectionKeys = ToSlice(candidateKeys_);
-  settings_.pageSize = static_cast<size_t>(candidateKeysCount_);
+void InputController::applySettings(const McbSettings& settings) {
+  settings_ = settings;
   deliver_([&](McbEffectReceiver receiver) {
     mcb_session_configure(session_.get(), languageData_.get(), settings_,
                           receiver);
   });
-}
-
-void InputController::setInputMode(InputMode mode) {
-  change_(settings_.typingMode, mode == InputMode::PlainBopomofo
-                                    ? kMcbPlainBopomofo
-                                    : kMcbMcBopomofo);
-}
-
-void InputController::setKeyboardLayout(KeyboardLayout layout) {
-  change_(settings_.layout, static_cast<McbKeyboardLayout>(layout));
-}
-
-void InputController::setSelectPhraseAfterCursorAsCandidate(bool flag) {
-  change_(settings_.selectsAfterCursor, flag);
-}
-
-void InputController::setMoveCursorAfterSelection(bool flag) {
-  change_(settings_.movesCursorAfterSelection, flag);
-}
-
-void InputController::setPutLowercaseLettersToComposingBuffer(bool flag) {
-  change_(settings_.composesUppercaseLetters, flag);
-}
-
-void InputController::setEscKeyClearsEntireComposingBuffer(bool flag) {
-  change_(settings_.escapeClearsAll, flag);
-}
-
-void InputController::setShiftEnterEnabled(bool flag) {
-  change_(settings_.shiftEnterOffersPhrases, flag);
-}
-
-void InputController::setAssociatedPhrasesEnabled(bool enabled) {
-  change_(settings_.offersAssociatedPhrases, enabled);
-}
-
-void InputController::setHalfWidthPunctuationEnabled(bool enabled) {
-  change_(settings_.halfWidthPunctuation, enabled);
-}
-
-void InputController::setBopomofoFontAnnotationSupportEnabled(bool enabled) {
-  change_(settings_.fontAnnotation, enabled);
-}
-
-void InputController::setRepeatedPunctuationToSelectCandidateEnabled(
-    bool enabled) {
-  change_(settings_.repeatedPunctuationCycles, enabled);
-}
-
-void InputController::setCandidateUsageOrderEnabled(bool enabled) {
-  change_(settings_.ordersByUsage, enabled);
-}
-
-void InputController::setChooseCandidateUsingSpace(bool enabled) {
-  change_(settings_.spaceChoosesCandidates, enabled);
-}
-
-void InputController::setCandidateWindowVertical(bool vertical) {
-  change_(settings_.verticalWindow, vertical);
-}
-
-void InputController::setCtrlEnterKeyBehavior(KeyHandlerCtrlEnter behavior) {
-  change_(settings_.ctrlEnter, ToRustCtrlEnter(behavior));
-}
-
-void InputController::setCandidateKeys(const std::string& keys) {
-  const bool isOffered =
-      keys == kDigitKeys || keys == kHomeRowKeys || keys == kBottomRowKeys;
-  change_(candidateKeys_, isOffered ? keys : std::string(kDigitKeys));
-}
-
-void InputController::setCandidateKeysCount(int count) {
-  const bool isOffered = count >= kFewestKeys && count <= kMostKeys;
-  change_(candidateKeysCount_, isOffered ? count : kMostKeys);
-}
-
-void InputController::setSelectionAction(const std::string& action) {
-  McbSelectionAction selectionAction = kMcbSelectionActionNone;
-  if (action == "JK") {
-    selectionAction = kMcbSelectionActionJk;
-  } else if (action == "HL") {
-    selectionAction = kMcbSelectionActionHl;
-  }
-  change_(settings_.selectionAction, selectionAction);
 }
 
 void InputController::setCandidateWindowColors(
@@ -375,10 +260,10 @@ int InputController::candidateIndex() const {
 
 IPC::StateUpdatePayload InputController::buildStateUpdatePayload_() const {
   IPC::StateUpdatePayload payload;
-  payload.candidateFontSize = candidateFontSize_;
+  payload.candidateFontSize = settings_.candidateFontSize;
   payload.candidateWindowVertical = settings_.verticalWindow;
-  payload.candidateKeys = candidateKeys_;
-  payload.candidateKeysCount = candidateKeysCount_;
+  payload.candidateKeys = ToString(mcb_selection_keys(settings_.selectionKeys));
+  payload.candidateKeysCount = static_cast<int>(settings_.pageSize);
   payload.candidateWindowColors = candidateWindowColors_;
 
   mcb_session_view(

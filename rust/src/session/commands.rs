@@ -87,9 +87,9 @@ impl Session {
             shifted_digit_slot(key)?
         } else {
             let code = key.code.to_ascii_lowercase();
-            let keys = self.settings.selection_keys.iter();
+            let keys = self.settings.selection_keys.as_str().bytes();
             keys.take(self.settings.page_size)
-                .position(|&selection_key| selection_key == code)?
+                .position(|selection_key| selection_key == code)?
         };
         let page_start = panel.highlight - panel.highlight % self.settings.page_size;
         Some(Command::Select(page_start + slot))

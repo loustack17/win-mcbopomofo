@@ -40,7 +40,8 @@
 #include "ControlState.h"
 #include "Ipc.h"
 #include "NamedPipe.h"
-#include "Settings.h"
+#include "PathCompat.h"
+#include "RustCore.h"
 #include "resource.h"
 
 #pragma comment(lib, "comctl32.lib")
@@ -127,23 +128,19 @@ void ApplyThemeToWindow(HWND hwnd) {
                  nullptr);
 }
 
+template <typename Value>
 struct ComboOption {
   UINT labelId;
-  const char* value;
+  Value value;
 };
 
-struct CtrlEnterOption {
-  UINT labelId;
-  KeyHandlerCtrlEnter value;
-};
-
-const std::array<ComboOption, 6> kLayoutOptions = {{
-    {IDS_LAYOUT_STANDARD, "Standard"},
-    {IDS_LAYOUT_ETEN, "ETen"},
-    {IDS_LAYOUT_HSU, "Hsu"},
-    {IDS_LAYOUT_ETEN26, "ETen26"},
-    {IDS_LAYOUT_HANYUPINYIN, "HanyuPinyin"},
-    {IDS_LAYOUT_IBM, "IBM"},
+const std::array<ComboOption<McbKeyboardLayout>, 6> kLayoutOptions = {{
+    {IDS_LAYOUT_STANDARD, kMcbLayoutStandard},
+    {IDS_LAYOUT_ETEN, kMcbLayoutETen},
+    {IDS_LAYOUT_HSU, kMcbLayoutHsu},
+    {IDS_LAYOUT_ETEN26, kMcbLayoutETen26},
+    {IDS_LAYOUT_HANYUPINYIN, kMcbLayoutHanyuPinyin},
+    {IDS_LAYOUT_IBM, kMcbLayoutIBM},
 }};
 
 const std::array<UINT, 2> kInputModeLabels = {{
@@ -151,27 +148,22 @@ const std::array<UINT, 2> kInputModeLabels = {{
     IDS_MODE_PLAIN_BOPOMOFO_MANUAL,
 }};
 
-const std::array<ComboOption, 3> kCandidateKeyOptions = {{
-    {0, "123456789"},  // Not localized
-    {0, "asdfghjkl"},  // Not localized
-    {0, "asdfzxcvb"},  // Not localized
+const std::array<McbSelectionKeys, 3> kCandidateKeyOptions = {
+    {kMcbKeysDigits, kMcbKeysHomeRow, kMcbKeysBottomRow}};
+
+const std::array<ComboOption<McbCtrlEnter>, 6> kCtrlEnterOptions = {{
+    {IDS_CTRL_ENTER_DISABLED, kMcbCtrlEnterDisabled},
+    {IDS_CTRL_ENTER_BPMF_READING, kMcbCtrlEnterReadings},
+    {IDS_CTRL_ENTER_HTML_RUBY, kMcbCtrlEnterHtmlRuby},
+    {IDS_CTRL_ENTER_HANYU_PINYIN, kMcbCtrlEnterHanyuPinyin},
+    {IDS_CTRL_ENTER_TAIWAN_BRAILLE_UNICODE, kMcbCtrlEnterBrailleUnicode},
+    {IDS_CTRL_ENTER_TAIWAN_BRAILLE_ASCII, kMcbCtrlEnterBrailleAscii},
 }};
 
-const std::array<CtrlEnterOption, 6> kCtrlEnterOptions = {{
-    {IDS_CTRL_ENTER_DISABLED, KeyHandlerCtrlEnter::Disabled},
-    {IDS_CTRL_ENTER_BPMF_READING, KeyHandlerCtrlEnter::OutputBpmfReadings},
-    {IDS_CTRL_ENTER_HTML_RUBY, KeyHandlerCtrlEnter::OutputHTMLRubyText},
-    {IDS_CTRL_ENTER_HANYU_PINYIN, KeyHandlerCtrlEnter::OutputHanyuPinyin},
-    {IDS_CTRL_ENTER_TAIWAN_BRAILLE_UNICODE,
-     KeyHandlerCtrlEnter::OutputTaiwanBrailleUnicode},
-    {IDS_CTRL_ENTER_TAIWAN_BRAILLE_ASCII,
-     KeyHandlerCtrlEnter::OutputTaiwanBrailleAscii},
-}};
-
-const std::array<ComboOption, 3> kSelectionActionOptions = {{
-    {IDS_SELECTION_ACTION_NONE, "None"},
-    {IDS_SELECTION_ACTION_JK, "JK"},
-    {IDS_SELECTION_ACTION_HL, "HL"},
+const std::array<ComboOption<McbSelectionAction>, 3> kSelectionActionOptions = {{
+    {IDS_SELECTION_ACTION_NONE, kMcbSelectionActionNone},
+    {IDS_SELECTION_ACTION_JK, kMcbSelectionActionJk},
+    {IDS_SELECTION_ACTION_HL, kMcbSelectionActionHl},
 }};
 
 const std::array<int, 8> kCandidateFontSizes = {
@@ -204,7 +196,7 @@ HWND hCandidateKeysCountCombo = nullptr;
 HFONT hUiFont = nullptr;
 HFONT hTitleFont = nullptr;
 HFONT hLinkFont = nullptr;
-Settings settings;
+SettingsFileHandle g_SettingsFile{nullptr, &mcb_settings_file_free};
 std::vector<HWND> g_ThemedControls;
 std::vector<HWND> g_TextControls;
 std::vector<HWND> g_GroupBoxes;
@@ -656,103 +648,72 @@ void DrawOwnerDrawButton(const DRAWITEMSTRUCT* item) {
   }
 }
 
-void SetLayoutSelection() {
-  auto layout = settings.keyboardLayout();
-  auto it = std::find_if(
-      kLayoutOptions.begin(), kLayoutOptions.end(),
-      [&](const ComboOption& option) { return layout == option.value; });
-  int index = it == kLayoutOptions.end()
-                  ? 0
-                  : static_cast<int>(std::distance(kLayoutOptions.begin(), it));
-  SendMessageW(hLayoutCombo, CB_SETCURSEL, index, 0);
+// Selects the first item of a combo box when the value is not offered.
+template <typename Options, typename Matches>
+void SelectOption(HWND combo, const Options& options, Matches matches,
+                  int fallback = 0) {
+  auto it = std::find_if(options.begin(), options.end(), matches);
+  int index = it == options.end()
+                  ? fallback
+                  : static_cast<int>(std::distance(options.begin(), it));
+  SendMessageW(combo, CB_SETCURSEL, index, 0);
 }
 
-void SetCtrlEnterSelection() {
-  auto behavior = settings.ctrlEnterKeyBehavior();
-  auto it = std::find_if(
-      kCtrlEnterOptions.begin(), kCtrlEnterOptions.end(),
-      [&](const CtrlEnterOption& option) { return behavior == option.value; });
-  int index =
-      it == kCtrlEnterOptions.end()
-          ? 0
-          : static_cast<int>(std::distance(kCtrlEnterOptions.begin(), it));
-  SendMessageW(hCtrlEnterCombo, CB_SETCURSEL, index, 0);
+template <typename Value, size_t Count>
+void SelectValue(HWND combo,
+                 const std::array<ComboOption<Value>, Count>& options,
+                 Value value) {
+  SelectOption(combo, options, [value](const ComboOption<Value>& option) {
+    return option.value == value;
+  });
 }
 
-void SetCandidateKeysSelection() {
-  auto keys = settings.candidateKeys();
-  auto it = std::find_if(
-      kCandidateKeyOptions.begin(), kCandidateKeyOptions.end(),
-      [&](const ComboOption& option) { return keys == option.value; });
-  int index =
-      it == kCandidateKeyOptions.end()
-          ? 0
-          : static_cast<int>(std::distance(kCandidateKeyOptions.begin(), it));
-  SendMessageW(hCandidateKeysCombo, CB_SETCURSEL, index, 0);
-}
-
-void SetCandidateKeysCountSelection() {
-  int count = settings.candidateKeysCount();
+void SetCandidateKeysCountSelection(size_t count) {
   SendMessageW(hCandidateKeysCountCombo, CB_SETCURSEL,
                count >= 4 && count <= 9 ? count - 4 : 5, 0);
 }
 
-void SetSelectionActionSelection() {
-  auto action = settings.selectionAction();
-  auto it = std::find_if(
-      kSelectionActionOptions.begin(), kSelectionActionOptions.end(),
-      [&](const ComboOption& option) { return action == option.value; });
-  int index = it == kSelectionActionOptions.end()
-                  ? 0
-                  : static_cast<int>(
-                        std::distance(kSelectionActionOptions.begin(), it));
-  SendMessageW(hSelectionActionCombo, CB_SETCURSEL, index, 0);
-}
-
-void SetCandidateFontSizeSelection() {
-  int fontSize = settings.candidateFontSize();
-  auto it = std::find(kCandidateFontSizes.begin(), kCandidateFontSizes.end(),
-                      fontSize);
-  int index =
-      it == kCandidateFontSizes.end()
-          ? 3
-          : static_cast<int>(std::distance(kCandidateFontSizes.begin(), it));
-  SendMessageW(hCandidateFontSizeCombo, CB_SETCURSEL, index, 0);
+// An unreadable file gives the settings of the last successful read.
+bool ReadSettings(McbSettings& settings) {
+  return mcb_settings_file_read(g_SettingsFile.get(), &settings);
 }
 
 void UpdateUI() {
-  settings.load();
+  McbSettings settings{};
+  ReadSettings(settings);
 
-  SetLayoutSelection();
-  int inputMode = static_cast<int>(settings.inputMode());
-  SendMessageW(hModeCombo, CB_SETCURSEL, inputMode == 1 ? 1 : 0, 0);
+  SelectValue(hLayoutCombo, kLayoutOptions, settings.layout);
+  SendMessageW(hModeCombo, CB_SETCURSEL,
+               settings.typingMode == kMcbPlainBopomofo ? 1 : 0, 0);
 
-  bool candidateWindowVertical = settings.candidateWindowVertical();
-  SetChecked(hVerticalRadio, candidateWindowVertical);
-  SetChecked(hHorizontalRadio, !candidateWindowVertical);
-  SetCandidateKeysSelection();
-  SetCandidateKeysCountSelection();
-  SetSelectionActionSelection();
+  SetChecked(hVerticalRadio, settings.verticalWindow);
+  SetChecked(hHorizontalRadio, !settings.verticalWindow);
+  SelectOption(hCandidateKeysCombo, kCandidateKeyOptions,
+               [&](McbSelectionKeys keys) {
+                 return keys == settings.selectionKeys;
+               });
+  SetCandidateKeysCountSelection(settings.pageSize);
+  SelectValue(hSelectionActionCombo, kSelectionActionOptions,
+              settings.selectionAction);
 
-  bool selectAfterCursor = settings.selectPhraseAfterCursorAsCandidate();
-  SetChecked(hSelectBeforeRadio, !selectAfterCursor);
-  SetChecked(hSelectAfterRadio, selectAfterCursor);
-  SetChecked(hMoveCursorCheck, settings.moveCursorAfterSelection());
+  SetChecked(hSelectBeforeRadio, !settings.selectsAfterCursor);
+  SetChecked(hSelectAfterRadio, settings.selectsAfterCursor);
+  SetChecked(hMoveCursorCheck, settings.movesCursorAfterSelection);
 
-  bool putLowercase = settings.putLowercaseLettersToComposingBuffer();
-  SetChecked(hUppercaseRadio, !putLowercase);
-  SetChecked(hLowercaseRadio, putLowercase);
+  SetChecked(hUppercaseRadio, !settings.composesUppercaseLetters);
+  SetChecked(hLowercaseRadio, settings.composesUppercaseLetters);
 
-  SetChecked(hEscClearCheck, settings.escKeyClearsEntireComposingBuffer());
-  SetChecked(hShiftEnterCheck, settings.shiftEnterEnabled());
-  SetCtrlEnterSelection();
-  SetCandidateFontSizeSelection();
-  SetChecked(hShiftToggleCheck, settings.shiftToggleOpenClose());
-  SetChecked(hRepeatedPunctuationCheck,
-             settings.repeatedPunctuationToSelectCandidateEnabled());
-  SetChecked(hCandidateUsageCheck, settings.candidateUsageOrderEnabled());
-  SetChecked(hChooseSpaceCheck, settings.chooseCandidateUsingSpace());
-  SetChecked(hErrorBeepCheck, settings.beepOnError());
+  SetChecked(hEscClearCheck, settings.escapeClearsAll);
+  SetChecked(hShiftEnterCheck, settings.shiftEnterOffersPhrases);
+  SelectValue(hCtrlEnterCombo, kCtrlEnterOptions, settings.ctrlEnter);
+  SelectOption(
+      hCandidateFontSizeCombo, kCandidateFontSizes,
+      [&](int size) { return size == settings.candidateFontSize; }, 3);
+  SetChecked(hShiftToggleCheck, settings.shiftToggleOpenClose);
+  SetChecked(hRepeatedPunctuationCheck, settings.repeatedPunctuationCycles);
+  SetChecked(hCandidateUsageCheck, settings.ordersByUsage);
+  SetChecked(hChooseSpaceCheck, settings.spaceChoosesCandidates);
+  SetChecked(hErrorBeepCheck, settings.beepOnError);
 }
 
 void NotifyServer() {
@@ -763,42 +724,44 @@ void NotifyServer() {
                       100, nullptr);
 }
 
+void FillFromDialog(McbSettings& settings) {
+  settings.layout = kLayoutOptions[ComboSelection(hLayoutCombo, 0)].value;
+  settings.typingMode = ComboSelection(hModeCombo, 0) == 1 ? kMcbPlainBopomofo
+                                                           : kMcbMcBopomofo;
+
+  settings.verticalWindow = IsChecked(hVerticalRadio);
+  settings.selectionKeys =
+      kCandidateKeyOptions[ComboSelection(hCandidateKeysCombo, 0)];
+  settings.pageSize =
+      static_cast<size_t>(ComboSelection(hCandidateKeysCountCombo, 5) + 4);
+  settings.selectionAction =
+      kSelectionActionOptions[ComboSelection(hSelectionActionCombo, 0)].value;
+
+  settings.selectsAfterCursor = IsChecked(hSelectAfterRadio);
+  settings.movesCursorAfterSelection = IsChecked(hMoveCursorCheck);
+  settings.composesUppercaseLetters = IsChecked(hLowercaseRadio);
+  settings.escapeClearsAll = IsChecked(hEscClearCheck);
+  settings.shiftEnterOffersPhrases = IsChecked(hShiftEnterCheck);
+  settings.shiftToggleOpenClose = IsChecked(hShiftToggleCheck);
+  settings.candidateFontSize =
+      kCandidateFontSizes[ComboSelection(hCandidateFontSizeCombo, 3)];
+  settings.ctrlEnter =
+      kCtrlEnterOptions[ComboSelection(hCtrlEnterCombo, 0)].value;
+
+  settings.repeatedPunctuationCycles = IsChecked(hRepeatedPunctuationCheck);
+  settings.ordersByUsage = IsChecked(hCandidateUsageCheck);
+  settings.spaceChoosesCandidates = IsChecked(hChooseSpaceCheck);
+  settings.beepOnError = IsChecked(hErrorBeepCheck);
+}
+
 void SaveAndNotify() {
-  int layoutIdx = ComboSelection(hLayoutCombo, 0);
-  settings.setKeyboardLayout(kLayoutOptions[layoutIdx].value);
-
-  int modeIdx = ComboSelection(hModeCombo, 0);
-  settings.setInputMode(modeIdx == 1 ? InputMode::PlainBopomofo
-                                     : InputMode::McBopomofo);
-
-  settings.setCandidateWindowVertical(IsChecked(hVerticalRadio));
-  int candidateKeysIdx = ComboSelection(hCandidateKeysCombo, 0);
-  settings.setCandidateKeys(kCandidateKeyOptions[candidateKeysIdx].value);
-  settings.setCandidateKeysCount(ComboSelection(hCandidateKeysCountCombo, 5) +
-                                 4);
-  int selectionActionIdx = ComboSelection(hSelectionActionCombo, 0);
-  settings.setSelectionAction(
-      kSelectionActionOptions[selectionActionIdx].value);
-
-  settings.setSelectPhraseAfterCursorAsCandidate(IsChecked(hSelectAfterRadio));
-  settings.setMoveCursorAfterSelection(IsChecked(hMoveCursorCheck));
-  settings.setPutLowercaseLettersToComposingBuffer(IsChecked(hLowercaseRadio));
-  settings.setEscKeyClearsEntireComposingBuffer(IsChecked(hEscClearCheck));
-  settings.setShiftEnterEnabled(IsChecked(hShiftEnterCheck));
-  settings.setShiftToggleOpenClose(IsChecked(hShiftToggleCheck));
-  int candidateFontIdx = ComboSelection(hCandidateFontSizeCombo, 3);
-  settings.setCandidateFontSize(kCandidateFontSizes[candidateFontIdx]);
-
-  int ctrlEnterIdx = ComboSelection(hCtrlEnterCombo, 0);
-  settings.setCtrlEnterKeyBehavior(kCtrlEnterOptions[ctrlEnterIdx].value);
-
-  settings.setRepeatedPunctuationToSelectCandidateEnabled(
-      IsChecked(hRepeatedPunctuationCheck));
-  settings.setCandidateUsageOrderEnabled(IsChecked(hCandidateUsageCheck));
-  settings.setChooseCandidateUsingSpace(IsChecked(hChooseSpaceCheck));
-  settings.setBeepOnError(IsChecked(hErrorBeepCheck));
-
-  settings.save();
+  // Read now, so that what was switched elsewhere since the window opened stays.
+  McbSettings settings{};
+  if (!ReadSettings(settings)) {
+    return;
+  }
+  FillFromDialog(settings);
+  mcb_settings_file_write(g_SettingsFile.get(), &settings);
   NotifyServer();
 }
 
@@ -863,8 +826,8 @@ void InitializeComboContents() {
         LoadLocalizedStringW(GetModuleHandle(nullptr), option.labelId).c_str());
   }
   for (const auto& option : kCandidateKeyOptions) {
-    std::wstring ws(option.value, option.value + strlen(option.value));
-    AddComboString(hCandidateKeysCombo, ws.c_str());
+    const std::string keys = ToString(mcb_selection_keys(option));
+    AddComboString(hCandidateKeysCombo, Utf8ToUtf16(keys).c_str());
   }
   for (int count = 4; count <= 9; ++count) {
     wchar_t text[4] = {};
@@ -1204,6 +1167,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
   InitCommonControlsEx(&icc);
 
   UpdateThemeColors();
+  g_SettingsFile = OpenSettingsFile(fcitx5_compat::userDirectory());
 
   hUiFont = CreateUIFont(11, FW_NORMAL);
   hTitleFont = CreateUIFont(11, FW_BOLD);

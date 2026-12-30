@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::dictionary::{Dictionary, DictionaryFile};
-use crate::{LINE_END, log, phrase_file};
+use crate::{LINE_END, disk, log, phrase_file};
 
 const PHRASES_FILE: &str = "user.txt";
 const EXCLUDED_FILE: &str = "exclude.txt";
@@ -28,23 +28,20 @@ impl WatchedFile {
 
     /// Whether the file exists and is not as it was when last recorded.
     fn has_changed(&self) -> bool {
-        fs::metadata(&self.path).is_ok_and(|file| {
-            let modified = file.modified();
-            modified.map_or(true, |modified| Some(modified) != self.loaded)
-        })
+        disk::modification_time(&self.path).is_some_and(|modified| Some(modified) != self.loaded)
     }
 
     /// A file that cannot be read, as while another program locks it, is tried
     /// again at the next check.
     fn load_into(&mut self, dictionary: &mut Dictionary, kind: DictionaryFile) -> bool {
         let path = self.path.display();
-        let modified = fs::metadata(&self.path).and_then(|file| file.modified());
+        let modified = disk::modification_time(&self.path);
         let result = dictionary.load(kind, &self.path);
         match &result {
             Ok(()) => log::info(format_args!("Loaded {path}")),
             Err(error) => log::warn(format_args!("Failed to load {path}: {error}")),
         }
-        self.loaded = modified.ok().filter(|_| result.is_ok());
+        self.loaded = modified.filter(|_| result.is_ok());
         result.is_ok()
     }
 }

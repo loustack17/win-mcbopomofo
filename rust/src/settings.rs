@@ -24,7 +24,29 @@ pub enum SelectionAction {
     Hl,
 }
 
-#[derive(Clone, Debug)]
+/// The keys that select the candidates of a page, one of the offered sets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+#[allow(dead_code, reason = "C++ names the variants")]
+pub enum SelectionKeys {
+    #[default]
+    Digits,
+    HomeRow,
+    BottomRow,
+}
+
+impl SelectionKeys {
+    /// In the order of the candidates they select.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Digits => "123456789",
+            Self::HomeRow => "asdfghjkl",
+            Self::BottomRow => "asdfzxcvb",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each is a switch of its own in the settings"
@@ -45,8 +67,7 @@ pub struct SessionSettings {
     pub space_chooses_candidates: bool,
     pub orders_by_usage: bool,
     pub font_annotation: bool,
-    /// In the order of the candidates they select.
-    pub selection_keys: Vec<u8>,
+    pub selection_keys: SelectionKeys,
     pub page_size: usize,
     pub selection_action: SelectionAction,
     pub vertical_window: bool,
@@ -69,7 +90,7 @@ impl Default for SessionSettings {
             space_chooses_candidates: true,
             orders_by_usage: false,
             font_annotation: false,
-            selection_keys: b"123456789".to_vec(),
+            selection_keys: SelectionKeys::Digits,
             page_size: 9,
             selection_action: SelectionAction::None,
             vertical_window: false,
@@ -84,5 +105,37 @@ impl SessionSettings {
 
     pub fn orders_candidates_by_usage(&self) -> bool {
         self.orders_by_usage && !self.is_plain_bopomofo()
+    }
+}
+
+/// Everything the settings file holds. The default is what a user without the
+/// file gets.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of its own in the settings"
+)]
+pub struct Settings {
+    pub session: SessionSettings,
+    pub candidate_font_size: i32,
+    pub beep_on_error: bool,
+    pub shift_toggles_open_close: bool,
+    pub server_logging: bool,
+    pub chinese_conversion: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            session: SessionSettings {
+                orders_by_usage: true,
+                ..SessionSettings::default()
+            },
+            candidate_font_size: 16,
+            beep_on_error: true,
+            shift_toggles_open_close: true,
+            server_logging: false,
+            chinese_conversion: false,
+        }
     }
 }

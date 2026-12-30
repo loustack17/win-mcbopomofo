@@ -142,6 +142,30 @@ impl KeyboardLayout {
         }
     }
 
+    /// As the settings file and the punctuation readings spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::ETen => "ETen",
+            Self::Hsu => "Hsu",
+            Self::ETen26 => "ETen26",
+            Self::Ibm => "IBM",
+            Self::HanyuPinyin => "HanyuPinyin",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let layouts = [
+            Self::Standard,
+            Self::ETen,
+            Self::Hsu,
+            Self::ETen26,
+            Self::Ibm,
+            Self::HanyuPinyin,
+        ];
+        layouts.into_iter().find(|layout| layout.name() == name)
+    }
+
     /// Empty for a key that the layout does not use.
     pub fn symbols(self, key: u8) -> &'static str {
         self.table()

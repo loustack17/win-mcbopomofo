@@ -51,14 +51,7 @@ pub fn is_symbol_reading(reading: &str) -> bool {
 }
 
 fn for_layout_then_any(prefix: &str, layout: KeyboardLayout, key: char) -> [String; 2] {
-    let layout = match layout {
-        KeyboardLayout::Standard => "Standard",
-        KeyboardLayout::ETen => "ETen",
-        KeyboardLayout::Hsu => "Hsu",
-        KeyboardLayout::ETen26 => "ETen26",
-        KeyboardLayout::Ibm => "IBM",
-        KeyboardLayout::HanyuPinyin => "HanyuPinyin",
-    };
+    let layout = layout.name();
     [format!("{prefix}{layout}_{key}"), format!("{prefix}{key}")]
 }
 
