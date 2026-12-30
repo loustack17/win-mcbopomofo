@@ -84,7 +84,7 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 | Command | Expected |
 |---|---|
-| `handoff/check.sh rust` | clippy clean, 316 tests |
+| `handoff/check.sh rust` | clippy clean, 317 tests |
 | `handoff/check.sh cpp` | 45 + 6 tests |
 | `handoff/check.sh pipe` | 9 tests, under Wine |
 | `cd handoff/tools/compare && SEEDS=200 EVENTS=500 ./run.sh fixes; ./run.sh all` | old and new engine give the same result |
