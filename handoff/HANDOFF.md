@@ -40,7 +40,9 @@ Why the label stayed behind: an editor that loses the focus ends the composition
 
 ## Next
 
-In progress, on `feature/rust-settings`: the settings (`Settings.cpp`, `mcbopomofo.ini`), which ConfigApp uses too. Right after it, in a pull request of its own because it changes the DLL: the language bar lets the server change settings instead of writing the file from inside the host program (see `reference-chewing.md`).
+In progress: PR #24 (`feature/rust-settings`, 2.0.0-alpha.15) moves the settings file to Rust. Right after it, in a pull request of its own because it changes the DLL: the language bar lets the server change settings instead of writing the file from inside the host program, with a path that is wrong for a user name that is not ASCII (see `reference-chewing.md`).
+
+PR #23 (`fix/unicode-user-directory`) fixes such user names on `master`: with 1.0.0-beta.11 the server stopped at the start on a Chinese system. When it is merged into `rust`, keep the Rust side of the files that are gone there.
 
 Then the pipe and the messages, the windows and the tray, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
 
@@ -57,6 +59,10 @@ A run takes about 15 minutes. Each repeated round stops after 60 seconds and the
 ## Reference
 
 `handoff/reference-chewing.md` lists what to take over from windows-chewing-tsf, a Rust input method, when the pipe, the settings and the client are migrated. Ideas only: its licence is GPL.
+
+## A user name that is not ASCII
+
+`handoff/ci/path-probe.yml` and `handoff/ci/probe/` run an installer on Windows with the code page of a Chinese system and a user directory named `王小明`. On a branch `ci/path-probe`, put the first in `.github/workflows/` and the second in `.github/`; `probe/source.txt` holds a release tag or the id of a CI run whose installer is to be tried. The same script shows how Windows reads odd settings files.
 
 ## Limits
 
@@ -78,8 +84,8 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 | Command | Expected |
 |---|---|
-| `handoff/check.sh rust` | clippy clean, 291 tests |
-| `handoff/check.sh cpp` | 46 + 6 tests |
+| `handoff/check.sh rust` | clippy clean, 316 tests |
+| `handoff/check.sh cpp` | 45 + 6 tests |
 | `handoff/check.sh pipe` | 9 tests, under Wine |
 | `cd handoff/tools/compare && SEEDS=200 EVENTS=500 ./run.sh fixes; ./run.sh all` | old and new engine give the same result |
 
@@ -94,4 +100,4 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 ## Branches the maintainer can delete
 
-`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`, `ci/faster-build`, `ci/faster-build-master`, `feature/rust-dictionary-loading`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
+`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`, `ci/faster-build`, `ci/faster-build-master`, `feature/rust-dictionary-loading`, `ci/path-probe`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.

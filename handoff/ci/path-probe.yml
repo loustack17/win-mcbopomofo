@@ -1,0 +1,18 @@
+name: Path probe
+on:
+  push:
+    branches: [ci/path-probe]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run the server with a Chinese user directory
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/probe/probe.ps1
