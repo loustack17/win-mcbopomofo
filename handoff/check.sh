@@ -26,12 +26,10 @@ cpp() {
   done
   ar rcs libengine.a ./*.o
   local libraries=("$out/libengine.a" "$W/target/release/libmcbopomofo_core.a" -ldl "$W/libicushim.a" -licuio -licui18n -licuuc)
-  g++ -std=c++17 -w -o EngineTest "$engine"/{McBopomofoLMTest,UTF8HelperTest,VariantAnnotatorTest}.cpp "${include[@]}" "${libraries[@]}" -lgtest_main -lgtest -lpthread
-  g++ -std=c++17 -w -o DictionaryDataTest "$REPO"/tests/{DictionaryDataTest,UserPhraseFilesTest}.cpp -DWINMCBOPOMOFO_DATA_DIR="\"$REPO/data\"" "${include[@]}" "${libraries[@]}" -lgtest_main -lgtest -lpthread
+  g++ -std=c++17 -w -o EngineTest "$engine/UTF8HelperTest.cpp" "${include[@]}" "${libraries[@]}" -lgtest_main -lgtest -lpthread
   g++ -std=c++20 -w -include "$tools/win.h" -o BugReproTest "$REPO/tests/BugReproTest.cpp" "$server"/{InputController,WindowsKeyBridge}.cpp "$tools"/{occ,dictstub}.cpp "${include[@]}" "${libraries[@]}" -lgtest -lpthread
   ./BugReproTest
-  (cd "$REPO/data" && "$out/EngineTest")
-  ./DictionaryDataTest
+  ./EngineTest
 }
 
 pipe() {

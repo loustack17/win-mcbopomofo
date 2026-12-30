@@ -49,12 +49,18 @@ static std::map<std::string, size_t> g_count;
 static std::map<std::string, std::string> g_first;  // first place a suspicious thing was seen
 static void hit(const std::string& name) { ++g_count[name]; }
 
+static std::string writeFile(const std::filesystem::path& path, const std::string& text) {
+  std::ofstream(path, std::ios::binary) << text;
+  return path.string();
+}
+
 struct Phrases : UserPhraseAdder {
   McBopomofoLM* lm = nullptr;
+  std::filesystem::path directory;
   std::string user, excluded;
   void reload() {
-    lm->loadUserPhrases(user.data(), user.size());
-    lm->loadExcludedPhrases(excluded.data(), excluded.size());
+    lm->loadUserPhrases(writeFile(directory / "user.txt", user).c_str(),
+                        writeFile(directory / "excluded.txt", excluded).c_str());
   }
   void addUserPhrase(const std::string_view& r, const std::string_view& p) override {
     user += std::string(p) + " " + std::string(r) + "\n";
@@ -684,9 +690,10 @@ struct World {
   void start(Session& s, const std::string& name, bool services) {
     s.phrases = std::make_shared<Phrases>();
     s.phrases->lm = lm.get();
+    s.phrases->directory = temp;
     s.phrases->reload();
     static const std::string replacements = "\xE4\xBD\xA0 \xE5\xA6\xB3\n\xE4\xBB\x96 \xE5\xA5\xB9\n\xE7\x9A\x84 \xE5\xBE\x97\n";
-    lm->loadPhraseReplacementMap(replacements.data(), replacements.size());
+    lm->loadPhraseReplacementMap(writeFile(temp / "replacements.txt", replacements).c_str());
     s.dataDir = dir;
     s.env.lm = lm;
     s.env.annotator = annotator;
