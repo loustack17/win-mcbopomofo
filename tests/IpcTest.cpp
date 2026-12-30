@@ -68,6 +68,61 @@ TEST(IpcTest, ClientSettingsRoundTrip) {
   EXPECT_TRUE(IPC::IsGetSettingsCommand(IPC::SerializeGetSettings()));
 }
 
+TEST(IpcTest, ToggleSettingRoundTrip) {
+  for (auto setting : {IPC::ToggledSetting::kAssociatedPhrases,
+                       IPC::ToggledSetting::kHalfWidthPunctuation,
+                       IPC::ToggledSetting::kChineseConversion,
+                       IPC::ToggledSetting::kFontAnnotation}) {
+    IPC::ToggleSettingPayload decoded{};
+    ASSERT_TRUE(IPC::DeserializeToggleSetting(
+        IPC::SerializeToggleSetting({setting}), decoded));
+    EXPECT_EQ(decoded.setting, setting);
+  }
+  EXPECT_EQ(
+      IPC::SerializeToggleSetting({IPC::ToggledSetting::kHalfWidthPunctuation}),
+      "9\n1\n");
+}
+
+TEST(IpcTest, RejectsMalformedToggleSetting) {
+  IPC::ToggleSettingPayload decoded{};
+  for (const char* malformed : {"", "9\n", "8\n1\n", "9\n4\n", "9\n-1\n",
+                                "9\n1x\n", "9\n\n", "9\n1\n0\n"}) {
+    EXPECT_FALSE(IPC::DeserializeToggleSetting(malformed, decoded))
+        << malformed;
+  }
+}
+
+TEST(IpcTest, LanguageBarSettingsRoundTrip) {
+  EXPECT_EQ(IPC::SerializeGetLanguageBarSettings(), "8\n");
+  EXPECT_TRUE(IPC::IsGetLanguageBarSettingsCommand(
+      IPC::SerializeGetLanguageBarSettings()));
+  EXPECT_FALSE(
+      IPC::IsGetLanguageBarSettingsCommand(IPC::SerializeGetSettings()));
+
+  IPC::LanguageBarSettingsPayload payload;
+  payload.halfWidthPunctuation = true;
+  payload.fontAnnotation = true;
+  const std::string serialized = IPC::SerializeLanguageBarSettings(payload);
+  EXPECT_EQ(serialized, "0\n1\n0\n1\n");
+
+  IPC::LanguageBarSettingsPayload decoded;
+  ASSERT_TRUE(IPC::DeserializeLanguageBarSettings(serialized, decoded));
+  EXPECT_EQ(decoded.associatedPhrases, payload.associatedPhrases);
+  EXPECT_EQ(decoded.halfWidthPunctuation, payload.halfWidthPunctuation);
+  EXPECT_EQ(decoded.chineseConversion, payload.chineseConversion);
+  EXPECT_EQ(decoded.fontAnnotation, payload.fontAnnotation);
+}
+
+TEST(IpcTest, RejectsMalformedLanguageBarSettings) {
+  for (const char* malformed :
+       {"", "1\n1\n1\n", "1\n1\n1\n2\n", "1\n1\n1\nyes\n", "1\n1\n1\n1\n1\n"}) {
+    IPC::LanguageBarSettingsPayload decoded;
+    EXPECT_FALSE(IPC::DeserializeLanguageBarSettings(malformed, decoded))
+        << malformed;
+    EXPECT_FALSE(decoded.associatedPhrases) << malformed;
+  }
+}
+
 TEST(IpcTest, ProcessDisabledQueryRoundTrip) {
   IPC::ProcessDisabledQueryPayload query;
   query.processName = "SheepShaver.exe";

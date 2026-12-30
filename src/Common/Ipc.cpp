@@ -74,6 +74,13 @@ bool HasNoTrailingData(std::istringstream& ss) {
   return ss.peek() == std::char_traits<char>::eof();
 }
 
+bool ReadFlag(std::istringstream& ss, bool& flag) {
+  std::string line;
+  if (!std::getline(ss, line) || (line != "0" && line != "1")) return false;
+  flag = line == "1";
+  return true;
+}
+
 // The client id is the last field, which earlier versions did not send. Its
 // label keeps it from being taken for one of the numbers they did send.
 constexpr std::string_view kClientIdLabel = "client=";
@@ -259,6 +266,78 @@ bool DeserializeClientSettings(const std::string& data,
   if (!std::getline(ss, line)) return false;
   payload.shiftToggleOpenClose = (line == "1");
   return HasNoTrailingData(ss);
+}
+
+std::string SerializeGetLanguageBarSettings() {
+  std::ostringstream ss;
+  ss << (int)Command::CMD_GET_LANGUAGE_BAR_SETTINGS << "\n";
+  return ss.str();
+}
+
+bool IsGetLanguageBarSettingsCommand(const std::string& data) {
+  std::istringstream ss(data);
+  std::string line;
+  if (!std::getline(ss, line)) return false;
+  try {
+    return std::stoi(line) == (int)Command::CMD_GET_LANGUAGE_BAR_SETTINGS;
+  } catch (...) {
+    return false;
+  }
+}
+
+std::string SerializeToggleSetting(const ToggleSettingPayload& payload) {
+  std::ostringstream ss;
+  ss << (int)Command::CMD_TOGGLE_SETTING << "\n"
+     << (int)payload.setting << "\n";
+  return ss.str();
+}
+
+bool DeserializeToggleSetting(const std::string& data,
+                              ToggleSettingPayload& payload) {
+  std::istringstream ss(data);
+  std::string line;
+
+  try {
+    if (!std::getline(ss, line)) return false;
+    if (std::stoi(line) != (int)Command::CMD_TOGGLE_SETTING) return false;
+
+    if (!std::getline(ss, line)) return false;
+    const int setting = std::stoi(line);
+    if (line != std::to_string(setting) ||
+        setting < (int)ToggledSetting::kAssociatedPhrases ||
+        setting > (int)ToggledSetting::kFontAnnotation) {
+      return false;
+    }
+    payload.setting = static_cast<ToggledSetting>(setting);
+  } catch (...) {
+    return false;
+  }
+
+  return HasNoTrailingData(ss);
+}
+
+std::string SerializeLanguageBarSettings(
+    const LanguageBarSettingsPayload& payload) {
+  std::ostringstream ss;
+  ss << (payload.associatedPhrases ? 1 : 0) << "\n"
+     << (payload.halfWidthPunctuation ? 1 : 0) << "\n"
+     << (payload.chineseConversion ? 1 : 0) << "\n"
+     << (payload.fontAnnotation ? 1 : 0) << "\n";
+  return ss.str();
+}
+
+bool DeserializeLanguageBarSettings(const std::string& data,
+                                    LanguageBarSettingsPayload& payload) {
+  std::istringstream ss(data);
+  LanguageBarSettingsPayload read;
+  if (!ReadFlag(ss, read.associatedPhrases) ||
+      !ReadFlag(ss, read.halfWidthPunctuation) ||
+      !ReadFlag(ss, read.chineseConversion) ||
+      !ReadFlag(ss, read.fontAnnotation) || !HasNoTrailingData(ss)) {
+    return false;
+  }
+  payload = read;
+  return true;
 }
 
 std::string SerializeClientLog(const ClientLogPayload& payload) {

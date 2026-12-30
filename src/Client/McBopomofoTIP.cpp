@@ -1284,6 +1284,41 @@ bool McBopomofoTIP::shouldToggleOpenCloseWithShift_() const {
   return shiftToggleEnabled_;
 }
 
+McBopomofo::IPC::LanguageBarSettingsPayload
+McBopomofoTIP::LanguageBarSettings() {
+  if (languageBarSettingsTick_ != 0 &&
+      GetTickCount64() - languageBarSettingsTick_ < 1000) {
+    return languageBarSettings_;
+  }
+  return FetchLanguageBarSettings();
+}
+
+McBopomofo::IPC::LanguageBarSettingsPayload
+McBopomofoTIP::FetchLanguageBarSettings() {
+  requestLanguageBarSettings_(
+      McBopomofo::IPC::SerializeGetLanguageBarSettings());
+  return languageBarSettings_;
+}
+
+void McBopomofoTIP::ToggleSetting(McBopomofo::IPC::ToggledSetting setting) {
+  requestLanguageBarSettings_(
+      McBopomofo::IPC::SerializeToggleSetting({setting}));
+  RefreshLangBar();
+}
+
+// A failed request keeps the last values, and counts as asked so that a missing
+// server is not asked in a loop.
+void McBopomofoTIP::requestLanguageBarSettings_(const std::string& request) {
+  languageBarSettingsTick_ = GetTickCount64();
+  McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
+  std::string response;
+  McBopomofo::IPC::LanguageBarSettingsPayload payload;
+  if (pipe.Call(request, response) &&
+      McBopomofo::IPC::DeserializeLanguageBarSettings(response, payload)) {
+    languageBarSettings_ = payload;
+  }
+}
+
 bool McBopomofoTIP::handleStandaloneShiftKeyDown_(
     WPARAM wParam, const BYTE keyboardState[256]) {
   const bool shiftKey = IsShiftKey(wParam);

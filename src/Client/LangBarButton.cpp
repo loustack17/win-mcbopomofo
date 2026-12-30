@@ -28,7 +28,6 @@
 #include <uxtheme.h>
 
 #include <algorithm>
-#include <filesystem>
 
 #include "Globals.h"
 #include "Ipc.h"
@@ -68,6 +67,8 @@ extern const GUID GUID_LBI_SETTINGS = {
     {0x8D, 0x7E, 0x2C, 0x9A, 0x5F, 0x3B, 0x1D, 0x0E}};
 
 namespace {
+using McBopomofo::IPC::ToggledSetting;
+
 constexpr UINT MENU_TOGGLE_OPEN_CLOSE = 100;
 constexpr UINT MENU_TOGGLE_ASSOCIATED_PHRASES = 101;
 constexpr UINT MENU_TOGGLE_HALF_WIDTH_PUNCTUATION = 102;
@@ -107,37 +108,6 @@ void ApplyDarkThemeToWindow(HWND hwnd) {
   SetWindowTheme(hwnd, dark ? L"DarkMode_Explorer" : L"Explorer", nullptr);
 }
 
-std::wstring SettingsPath() {
-  std::filesystem::path path(McBopomofo::fcitx5_compat::userDirectory());
-  path /= "mcbopomofo.ini";
-  return path.wstring();
-}
-
-bool ReadBoolSetting(const wchar_t* key, bool defaultValue) {
-  return GetPrivateProfileIntW(L"General", key, defaultValue ? 1 : 0,
-                               SettingsPath().c_str()) != 0;
-}
-
-void WriteBoolSetting(const wchar_t* key, bool value) {
-  WritePrivateProfileStringW(L"General", key, value ? L"1" : L"0",
-                             SettingsPath().c_str());
-}
-
-void NotifySettingsChanged() {
-  McBopomofo::IPC::NamedPipeClient client(McBopomofo::IPC::PIPE_NAME);
-  std::string response;
-  client.Call(McBopomofo::IPC::SerializeReloadSettings(), response);
-  SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, 0, SMTO_ABORTIFHUNG,
-                      100, nullptr);
-}
-
-void ToggleHalfWidthPunctuation(McBopomofoTIP* tip) {
-  bool enabled = !ReadBoolSetting(L"HalfWidthPunctuationEnabled", false);
-  WriteBoolSetting(L"HalfWidthPunctuationEnabled", enabled);
-  NotifySettingsChanged();
-  tip->RefreshLangBar();
-}
-
 const wchar_t* ButtonLabel(CLangBarButton::Kind kind, McBopomofoTIP* tip) {
   switch (kind) {
     case CLangBarButton::Kind::ImeModeMenu:
@@ -145,11 +115,9 @@ const wchar_t* ButtonLabel(CLangBarButton::Kind kind, McBopomofoTIP* tip) {
       if (!tip->IsOpen()) {
         return L"EN";
       }
-      return ReadBoolSetting(L"ChineseConversionEnabled", false) ? L"簡"
-                                                                 : L"中";
+      return tip->LanguageBarSettings().chineseConversion ? L"簡" : L"中";
     case CLangBarButton::Kind::FullHalfToggle:
-      return ReadBoolSetting(L"HalfWidthPunctuationEnabled", false) ? L"半"
-                                                                    : L"全";
+      return tip->LanguageBarSettings().halfWidthPunctuation ? L"半" : L"全";
     case CLangBarButton::Kind::SettingsMenu:
       return L"";
   }
@@ -159,14 +127,7 @@ const wchar_t* ButtonLabel(CLangBarButton::Kind kind, McBopomofoTIP* tip) {
 std::vector<MenuItem> BuildLangBarMenuItems(McBopomofoTIP* tip,
                                             bool includeModeToggle) {
   const bool isOpen = tip->IsOpen();
-  const bool associatedPhrasesEnabled =
-      ReadBoolSetting(L"AssociatedPhrasesEnabled", false);
-  const bool halfWidthPunctuationEnabled =
-      ReadBoolSetting(L"HalfWidthPunctuationEnabled", false);
-  const bool chineseConversionEnabled =
-      ReadBoolSetting(L"ChineseConversionEnabled", false);
-  const bool bopomofoFontAnnotationEnabled =
-      ReadBoolSetting(L"BopomofoFontAnnotationSupportEnabled", false);
+  const auto settings = tip->FetchLanguageBarSettings();
 
   static std::wstring switchEnglish =
       McBopomofo::LoadLocalizedStringW(g_hInst, IDS_SWITCH_TO_ENGLISH);
@@ -202,17 +163,17 @@ std::vector<MenuItem> BuildLangBarMenuItems(McBopomofoTIP* tip,
   }
 
   items.push_back({MENU_TOGGLE_CHINESE_CONVERSION,
-                   chineseConversionEnabled ? outputSimplified.c_str()
-                                            : outputTraditional.c_str(),
+                   settings.chineseConversion ? outputSimplified.c_str()
+                                              : outputTraditional.c_str(),
                    false, false});
   items.push_back({MENU_TOGGLE_HALF_WIDTH_PUNCTUATION,
-                   halfWidthPunctuationEnabled ? punctuationHalf.c_str()
-                                               : punctuationFull.c_str(),
+                   settings.halfWidthPunctuation ? punctuationHalf.c_str()
+                                                 : punctuationFull.c_str(),
                    false, false});
   items.push_back({MENU_TOGGLE_ASSOCIATED_PHRASES, enableAssoc.c_str(),
-                   associatedPhrasesEnabled, false});
+                   settings.associatedPhrases, false});
   items.push_back({MENU_TOGGLE_BOPOMOFO_FONT_ANNOTATION, enableAnnot.c_str(),
-                   bopomofoFontAnnotationEnabled, false});
+                   settings.fontAnnotation, false});
   items.push_back({0, nullptr, false, true});
   items.push_back({MENU_OPEN_SETTINGS, settingsStr.c_str(), false, false});
   items.push_back({MENU_EDIT_USER_PHRASES, editUser.c_str(), false, false});
@@ -410,7 +371,7 @@ STDMETHODIMP CLangBarButton::OnClick(TfLBIClick click, POINT pt,
 
   if (kind_ == Kind::FullHalfToggle) {
     if (click == TF_LBI_CLK_LEFT) {
-      ToggleHalfWidthPunctuation(pTIP_);
+      pTIP_->ToggleSetting(ToggledSetting::kHalfWidthPunctuation);
       return S_OK;
     }
     return S_OK;
@@ -424,7 +385,7 @@ STDMETHODIMP CLangBarButton::OnClick(TfLBIClick click, POINT pt,
   }
 
   if (click == TF_LBI_CLK_LEFT) {
-    ToggleHalfWidthPunctuation(pTIP_);
+    pTIP_->ToggleSetting(ToggledSetting::kHalfWidthPunctuation);
   } else if (click == TF_LBI_CLK_RIGHT) {
     showPopupMenu(true);
   }
@@ -443,32 +404,18 @@ STDMETHODIMP CLangBarButton::OnMenuSelect(UINT wID) {
     case MENU_TOGGLE_OPEN_CLOSE:
       pTIP_->ToggleOpenClose();
       break;
-    case MENU_TOGGLE_ASSOCIATED_PHRASES: {
-      bool enabled = !ReadBoolSetting(L"AssociatedPhrasesEnabled", false);
-      WriteBoolSetting(L"AssociatedPhrasesEnabled", enabled);
-      NotifySettingsChanged();
-      pTIP_->RefreshLangBar();
+    case MENU_TOGGLE_ASSOCIATED_PHRASES:
+      pTIP_->ToggleSetting(ToggledSetting::kAssociatedPhrases);
       break;
-    }
-    case MENU_TOGGLE_HALF_WIDTH_PUNCTUATION: {
-      ToggleHalfWidthPunctuation(pTIP_);
+    case MENU_TOGGLE_HALF_WIDTH_PUNCTUATION:
+      pTIP_->ToggleSetting(ToggledSetting::kHalfWidthPunctuation);
       break;
-    }
-    case MENU_TOGGLE_CHINESE_CONVERSION: {
-      bool enabled = !ReadBoolSetting(L"ChineseConversionEnabled", false);
-      WriteBoolSetting(L"ChineseConversionEnabled", enabled);
-      NotifySettingsChanged();
-      pTIP_->RefreshLangBar();
+    case MENU_TOGGLE_CHINESE_CONVERSION:
+      pTIP_->ToggleSetting(ToggledSetting::kChineseConversion);
       break;
-    }
-    case MENU_TOGGLE_BOPOMOFO_FONT_ANNOTATION: {
-      bool enabled =
-          !ReadBoolSetting(L"BopomofoFontAnnotationSupportEnabled", false);
-      WriteBoolSetting(L"BopomofoFontAnnotationSupportEnabled", enabled);
-      NotifySettingsChanged();
-      pTIP_->RefreshLangBar();
+    case MENU_TOGGLE_BOPOMOFO_FONT_ANNOTATION:
+      pTIP_->ToggleSetting(ToggledSetting::kFontAnnotation);
       break;
-    }
     case MENU_OPEN_SETTINGS: {
       McBopomofo::IPC::NamedPipeClient client(McBopomofo::IPC::PIPE_NAME);
       std::string response;

@@ -349,6 +349,29 @@ void OpenLogFolder() {
   OpenFileInExplorer(logPath);
 }
 
+bool& ToggledValue(McbSettings& settings, IPC::ToggledSetting setting) {
+  switch (setting) {
+    case IPC::ToggledSetting::kAssociatedPhrases:
+      return settings.offersAssociatedPhrases;
+    case IPC::ToggledSetting::kHalfWidthPunctuation:
+      return settings.halfWidthPunctuation;
+    case IPC::ToggledSetting::kChineseConversion:
+      return settings.chineseConversion;
+    case IPC::ToggledSetting::kFontAnnotation:
+      break;
+  }
+  return settings.fontAnnotation;
+}
+
+std::string SerializeLanguageBarSettingsOf(const McbSettings& settings) {
+  IPC::LanguageBarSettingsPayload payload;
+  payload.associatedPhrases = settings.offersAssociatedPhrases;
+  payload.halfWidthPunctuation = settings.halfWidthPunctuation;
+  payload.chineseConversion = settings.chineseConversion;
+  payload.fontAnnotation = settings.fontAnnotation;
+  return IPC::SerializeLanguageBarSettings(payload);
+}
+
 void ToggleLogging() {
   bool enabled = !ServerLoggingEnabled();
   SetServerLoggingEnabled(enabled);
@@ -708,14 +731,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::lock_guard<std::mutex> lock(reloadMutex);
     reloadSettings();
   };
+  // Makes one change on top of what the file holds now.
+  auto changeSettingsFile = [&](auto change) {
+    McbSettings current{};
+    if (!mcb_settings_file_read(settingsFile.get(), &current)) {
+      return false;
+    }
+    change(current);
+    return mcb_settings_file_write(settingsFile.get(), &current);
+  };
   g_SaveServerLoggingEnabledCallback = [&](bool enabled) {
     std::lock_guard<std::mutex> lock(reloadMutex);
-    // Only the logging switch is changed, on top of what the file holds now.
-    McbSettings current{};
-    if (mcb_settings_file_read(settingsFile.get(), &current)) {
-      current.serverLogging = enabled;
-      mcb_settings_file_write(settingsFile.get(), &current);
-    }
+    changeSettingsFile(
+        [&](McbSettings& current) { current.serverLogging = enabled; });
   };
 
   auto reloadChangedFiles = [&]() {
@@ -847,6 +875,25 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       IPC::ClientSettingsPayload payload;
       payload.shiftToggleOpenClose = settings.shiftToggleOpenClose;
       return IPC::SerializeClientSettings(payload);
+    }
+
+    if (IPC::IsGetLanguageBarSettingsCommand(req)) {
+      FCITX_MCBOPOMOFO_INFO() << "IPC Recv: GET_LANGUAGE_BAR_SETTINGS";
+      return SerializeLanguageBarSettingsOf(settings);
+    }
+
+    IPC::ToggleSettingPayload toggleReq;
+    if (IPC::DeserializeToggleSetting(req, toggleReq)) {
+      FCITX_MCBOPOMOFO_INFO() << "IPC Recv: TOGGLE_SETTING Setting="
+                              << static_cast<int>(toggleReq.setting);
+      const bool changed = changeSettingsFile([&](McbSettings& current) {
+        bool& value = ToggledValue(current, toggleReq.setting);
+        value = !value;
+      });
+      if (changed) {
+        reloadSettings();
+      }
+      return SerializeLanguageBarSettingsOf(settings);
     }
 
     IPC::ProcessDisabledQueryPayload processDisabledQuery;

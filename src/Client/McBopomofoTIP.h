@@ -112,6 +112,7 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
                      McBopomofo::IPC::StateUpdatePayload state);
   ITfContext* compositionContext_() const;
   bool shouldToggleOpenCloseWithShift_() const;
+  void requestLanguageBarSettings_(const std::string& request);
   bool handleStandaloneShiftKeyDown_(WPARAM wParam,
                                      const BYTE keyboardState[256]);
   bool handleStandaloneShiftKeyUp_(WPARAM wParam,
@@ -149,6 +150,8 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   McBopomofo::TSF::ShiftKeyState shiftKeyState_;
   mutable ULONGLONG shiftSettingsRefreshTick_ = 0;
   mutable bool shiftToggleEnabled_ = true;
+  ULONGLONG languageBarSettingsTick_ = 0;
+  McBopomofo::IPC::LanguageBarSettingsPayload languageBarSettings_;
   bool processDisabled_ = false;
   bool shiftPreservedKeyRegistered_ = false;
 
@@ -156,6 +159,10 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   void ToggleOpenClose();
   bool IsOpen();
   void RefreshLangBar();
+  // As the server last told, asked again once that is a second old.
+  McBopomofo::IPC::LanguageBarSettingsPayload LanguageBarSettings();
+  McBopomofo::IPC::LanguageBarSettingsPayload FetchLanguageBarSettings();
+  void ToggleSetting(McBopomofo::IPC::ToggledSetting setting);
   bool applyStateToContext_(ITfContext* context,
                             const McBopomofo::IPC::StateUpdatePayload& state,
                             const char* logPrefix);
