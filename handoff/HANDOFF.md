@@ -51,6 +51,10 @@ C++ left on `rust` without tests, in lines: Server 6,900, Common 1,000, ConfigAp
 
 A run takes about 15 minutes. Each repeated round stops after 60 seconds and the job after 30 minutes. Put a limit on every wait: one stalled run cost an hour because the wait had none.
 
+## Reference
+
+`handoff/reference-chewing.md` lists what to take over from windows-chewing-tsf, a Rust input method, when the pipe, the settings and the client are migrated. Ideas only: its licence is GPL.
+
 ## Limits
 
 - Tests cover x64 only, with simulated keys in plain editors and Notepad. LINE, browsers and Word have not been tried.
