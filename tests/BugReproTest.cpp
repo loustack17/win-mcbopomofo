@@ -4,11 +4,13 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "InputController.h"
 #include "LanguageModelLoader.h"
 #include "McBopomofoLM.h"
 #include "UIInterface.h"
+#include "VariantAnnotator.h"
 #include "WindowsKeyBridge.h"
 
 using namespace McBopomofo;
@@ -191,6 +193,8 @@ class DirectPunctuationTest : public BugReproTest {
  protected:
   void SetUp() override {
     BugReproTest::SetUp();
+    std::filesystem::remove_all(directory_);
+    std::filesystem::create_directories(directory_);
     loadModel();
     controller->setChooseCandidateUsingSpace(false);
   }
@@ -199,14 +203,44 @@ class DirectPunctuationTest : public BugReproTest {
     // Windows does not let a mapped file be removed.
     controller.reset();
     lm.reset();
-    std::filesystem::remove(modelPath_);
+    std::filesystem::remove_all(directory_);
   }
 
-  void composeChinese() {
+  std::filesystem::path write(const std::string& name,
+                              const std::string& content) const {
+    const std::filesystem::path path = directory_ / name;
+    std::ofstream(path, std::ios::binary) << content;
+    return path;
+  }
+
+  std::string writeUtf8(const std::string& name,
+                        const std::string& content) const {
+    const auto utf8 = write(name, content).u8string();
+    return std::string(utf8.begin(), utf8.end());
+  }
+
+  void typeNi() {
     ASSERT_TRUE(controller->handleKey(Key::asciiKey('s', false, false)));
     ASSERT_TRUE(controller->handleKey(Key::asciiKey('u', false, false)));
     ASSERT_TRUE(controller->handleKey(Key::asciiKey('3', false, false)));
+  }
+
+  void composeChinese() {
+    typeNi();
     ASSERT_EQ(ui->lastState.composingBuffer, "你");
+  }
+
+  // Shows the annotation that these databases give a composed syllable.
+  void useAnnotator(const std::string& variantRows,
+                    const std::string& puaRows) {
+    auto annotator = std::make_shared<VariantAnnotator>();
+    ASSERT_TRUE(annotator->loadVariantsFile(
+        write("variants.txt", kSortedHeader + variantRows)));
+    ASSERT_TRUE(
+        annotator->loadPUAFile(write("pua.txt", kSortedHeader + puaRows)));
+    controller = std::make_unique<InputController>(lm, annotator, phraseAdder,
+                                                   ui.get(), TestStrings());
+    controller->setBopomofoFontAnnotationSupportEnabled(true);
   }
 
   Key shiftedLetter(char letter) {
@@ -218,27 +252,25 @@ class DirectPunctuationTest : public BugReproTest {
   }
 
  private:
+  inline static const std::string kSortedHeader =
+      "# format org.openvanilla.mcbopomofo.sorted\n";
+
   // The rows have to be sorted by key.
   void loadModel() {
-    modelPath_ = std::filesystem::temp_directory_path() /
-                 "mcbopomofo-bugrepro-model.txt";
-    std::ofstream model(modelPath_, std::ios::binary);
-    model << "# format org.openvanilla.mcbopomofo.sorted\n"
-             "_half_punctuation_< , -1.0\n";
+    std::string rows = kSortedHeader + "_half_punctuation_< , -1.0\n";
     for (char letter = 'A'; letter <= 'Z'; ++letter) {
       const std::string reading = "_letter_" + std::string(1, letter);
-      model << reading << " " << static_cast<char>(letter + 'a' - 'A')
-            << " 0.0\n"
-            << reading << " " << letter << " -1.0\n";
+      rows += reading + " " + static_cast<char>(letter + 'a' - 'A') +
+              " 0.0\n" + reading + " " + letter + " -1.0\n";
     }
-    model << "_punctuation_< ， -1.0\n"
-             "ㄋㄧˇ 你 -1.0\n";
-    model.close();
-    const auto utf8 = modelPath_.u8string();
-    lm->loadLanguageModel(std::string(utf8.begin(), utf8.end()).c_str());
+    rows += "_punctuation_< ， -1.0\n"
+            "ㄋㄧˇ 你 -1.0\n"
+            "ㄋㄧˇ 妳 -2.0\n";
+    lm->loadLanguageModel(writeUtf8("model.txt", rows).c_str());
   }
 
-  std::filesystem::path modelPath_;
+  std::filesystem::path directory_ =
+      std::filesystem::temp_directory_path() / "mcbopomofo-bugrepro";
 };
 
 TEST_F(DirectPunctuationTest,
@@ -380,7 +412,7 @@ TEST_F(DirectPunctuationTest, EnteringPinyinRemovesOnlyTheUnfinishedReading) {
   EXPECT_TRUE(ui->committedString.empty());
 }
 
-TEST(WindowsKeyBridgeTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
+TEST(WindowsKeyBridgeTest, PreservesShiftForShortcutsAndCandidateSelection) {
   const unsigned shortcutKeys[] = {VK_SPACE, VK_RETURN, VK_TAB,
                                    VK_LEFT,  '1',       VK_OEM_1};
   for (unsigned vk : shortcutKeys) {
@@ -463,6 +495,56 @@ TEST_F(DirectPunctuationTest, CandidateUsageIsSavedUnderANonAsciiPath) {
   controller->selectCandidate(0);
   EXPECT_TRUE(std::filesystem::exists(directory / "candidate-usage.txt"));
   std::filesystem::remove_all(directory);
+}
+
+TEST_F(DirectPunctuationTest, UserPhraseWinsAndExcludedPhraseIsNotOffered) {
+  const std::string user = writeUtf8("data.txt", "妮 ㄋㄧˇ\n");
+  const std::string excluded = writeUtf8("exclude-phrases.txt", "妳 ㄋㄧˇ\n");
+  lm->loadUserPhrases(user.c_str(), excluded.c_str());
+  controller->setChooseCandidateUsingSpace(true);
+  typeNi();
+  EXPECT_EQ(ui->lastState.composingBuffer, "妮");
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE)));
+  EXPECT_EQ(ui->lastState.candidates, (std::vector<std::string>{"妮", "你"}));
+}
+
+TEST_F(DirectPunctuationTest, LoadedPhraseReplacementApplies) {
+  const std::string replacements =
+      writeUtf8("phrases-replacement.txt", "你 妮\n");
+  lm->loadPhraseReplacementMap(replacements.c_str());
+  lm->setPhraseReplacementEnabled(true);
+  typeNi();
+  EXPECT_EQ(ui->lastState.composingBuffer, "妮");
+}
+
+TEST_F(DirectPunctuationTest, ExternalConverterConvertsTheCommittedText) {
+  lm->setExternalConverter(
+      [](const std::string& text) { return text + "!"; });
+  typeNi();
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
+  EXPECT_EQ(ui->committedString, "你!");
+}
+
+// UTF-8 for U+E01E0, U+E01E1 and U+F145.
+const std::string kUnannotatedSelector = "\xF3\xA0\x87\xA0";
+const std::string kReadingSelector = "\xF3\xA0\x87\xA1";
+const std::string kPuaGlyph = "\xEF\x85\x85";
+
+TEST_F(DirectPunctuationTest, AnnotationUsesTheVariantOfTheReading) {
+  useAnnotator("你-na 你" + kUnannotatedSelector + "\n" + "你-ㄋㄧˇ 你" +
+                   kReadingSelector + "\n",
+               "");
+  typeNi();
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
+  EXPECT_EQ(ui->committedString, "你" + kReadingSelector);
+}
+
+TEST_F(DirectPunctuationTest, AnnotationAddsThePuaGlyphOfAMissingVariant) {
+  useAnnotator("你-na 你" + kUnannotatedSelector + "\n",
+               "ㄋㄧˇ " + kPuaGlyph + "\n");
+  typeNi();
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
+  EXPECT_EQ(ui->committedString, "你" + kUnannotatedSelector + kPuaGlyph);
 }
 
 int main(int argc, char** argv) {

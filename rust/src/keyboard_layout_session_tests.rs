@@ -91,6 +91,8 @@ fn punctuation_and_space_commit_only_what_is_finished() {
         (Standard, false, "s", shift(b'<'), true, "", "ㄋ"),
         (Standard, false, "su", character(key::SPACE), true, "", "你"),
         (Standard, true, NI, shift(b'<'), true, "你,", ""),
+        // The best score wins, not the first row.
+        (Standard, true, "", shift(b'!'), true, "！", ""),
         (Hsu, false, "", character(b','), true, "，", ""),
         (Hsu, true, "", character(b','), false, "", ""),
     ] {
@@ -174,7 +176,7 @@ fn a_literal_digit_typed_inside_the_composition_stays_in_it() {
         for digit in literal_digits(layout).chars() {
             compose_ni(&mut harness);
             harness.committed.clear();
-            harness.press(named(KeyName::Left));
+            assert!(harness.press(named(KeyName::Left)));
             assert!(harness.press(character(digit as u8)));
             assert_eq!(harness.committed, "");
             let expected = format!("{digit}你");
@@ -198,7 +200,7 @@ fn a_digit_of_the_layout_enters_the_reading() {
                 !reading.is_empty() && !reading.contains(digit),
                 "{layout:?} {digit} {reading}"
             );
-            harness.press(character(key::ESCAPE));
+            assert!(harness.press(character(key::ESCAPE)));
         }
     }
 }
@@ -209,7 +211,7 @@ fn a_digit_still_selects_a_candidate() {
     for layout in LAYOUTS {
         let mut harness = harness(&model, layout);
         compose_ni(&mut harness);
-        harness.press(named(KeyName::Down));
+        assert!(harness.press(named(KeyName::Down)));
         assert_ne!(harness.candidates(), [""; 0]);
         assert!(harness.press(character(b'1')));
         assert_eq!(harness.committed, "");

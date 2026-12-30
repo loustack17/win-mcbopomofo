@@ -257,8 +257,6 @@ fn parse_model_row(row: &[u8]) -> StoredUnigram<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::test_support::{JUNE_2026, TemporaryDirectory, dictionary_from, load_text};
 
@@ -522,16 +520,15 @@ s-s 丙 -4
         assert_eq!(values(&dictionary, "01"), [""; 0]);
     }
 
-    fn shipped_model(name: &str) -> Dictionary {
-        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
-        let mut dictionary = Dictionary::default();
+    fn load_shipped_model(dictionary: &mut Dictionary, name: &str) {
+        let data = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
         dictionary.load(DictionaryFile::Model, &data.join(name));
-        dictionary
     }
 
     #[test]
     fn the_data_offers_the_words_of_a_reading_in_file_order() {
-        let dictionary = shipped_model("data.txt");
+        let mut dictionary = Dictionary::default();
+        load_shipped_model(&mut dictionary, "data.txt");
         let cases: [(&str, &[(&str, f64)]); 7] = [
             // The first key of the file.
             ("_ctrl_punctuation_!", &[("！", 0.0)]),
@@ -571,9 +568,9 @@ s-s 丙 -4
         }
         assert_eq!(values(&dictionary, "_punctuation_list").len(), 217);
 
-        let plain = shipped_model("data-plain-bpmf.txt");
+        load_shipped_model(&mut dictionary, "data-plain-bpmf.txt");
         let expected = ["媽", "嗎", "嬤", "㕰", "嬷"].map(|value| (value.to_owned(), 0.0));
-        assert_eq!(offered(&plain, "ㄇㄚ"), expected);
+        assert_eq!(offered(&dictionary, "ㄇㄚ"), expected);
     }
 
     #[test]
@@ -619,7 +616,7 @@ s-s 丙 -4
                 &["詞", "語"],
             ),
             // A NUL rejects the whole file.
-            ("nul.txt", "詞 ㄅ-ㄆ\n語 \0ㄅ-ㄆ\n", "ㄅ-ㄆ", &[]),
+            ("embedded-nul.txt", "詞 ㄅ-ㄆ\n語 \0ㄅ-ㄆ\n", "ㄅ-ㄆ", &[]),
         ];
         for (name, content, reading, expected) in cases {
             let path = directory.write(name, content);
