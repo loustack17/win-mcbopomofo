@@ -27,6 +27,7 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 - Typing in windows: keys lost while other programs used the input method, text cleared or moved when switching programs, `[數字] 12` or a space left behind, number pad and half-width punctuation without output. In `rust` with PR #16 (2.0.0-alpha.12, CI artifact) and in `master` with PRs #15 and #17. The original brief is `handoff/typing-brief.md`.
 - The C interface that only C++ tests used is gone and the engine tests are Rust (PR #19, 2.0.0-alpha.13). `BugReproTest` keeps what checks `InputController`, the key bridge and the C++ loading wrappers. Codex had reached its usage limit, so an Opus agent that had not worked on the change reviewed it, as the maintainer decided for that pull request.
 - The CI is faster on both branches (PR #20 and #21): about 7.5 minutes on `rust` and 6.5 on `master`, from 10 to 15. A merge into `rust` is no longer built again: take the test installer from the run of the pull request, or start `fork-ci.yml` by hand on `rust`. Most of the remaining time is the MSI, which builds three architectures one after another.
+- The log, the loading of dictionaries and the user's phrase files are Rust (PR #22, 2.0.0-alpha.14).
 - 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). `master` is now at beta.12, not released: PR #18 keeps LF line ends in the packaged dictionaries. Further fixes can join it until the maintainer asks to publish.
 - `tests/typing` types into real windows of the installed MSI, 102 scenarios, run by `fork-ci.yml` on both branches. Both passed all of them on three fresh machines.
 
@@ -39,13 +40,13 @@ Why the label stayed behind: an editor that loses the focus ends the composition
 
 ## Next
 
-In progress: PR #22 (`feature/rust-dictionary-loading`, 2.0.0-alpha.14) moves the log, the loading of dictionaries and the user's phrase files to Rust. `check.sh cpp` and the comparison tools here fit that branch, not `rust` as long as it is not merged. Then, when the maintainer asks:
+In progress, on `feature/rust-settings`: the settings (`Settings.cpp`, `mcbopomofo.ini`), which ConfigApp uses too. Right after it, in a pull request of its own because it changes the DLL: the language bar lets the server change settings instead of writing the file from inside the host program (see `reference-chewing.md`).
 
-1. The settings (`Settings.cpp`, `mcbopomofo.ini`), which ConfigApp uses too. Then the pipe and the messages, the windows and the tray, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
+Then the pipe and the messages, the windows and the tray, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
 
 To be decided by the maintainer: nothing loads `data-plain-bpmf.txt`, so plain Bopomofo uses the ordinary dictionary.
 
-C++ left on `rust` without tests, in lines: Server 6,900, Common 1,000, ConfigApp 3,000 (1,700 of them `resource.h`), Client 4,700. The input engine is done.
+C++ left on `rust` without tests, in lines: Server 5,600, Common 1,000, ConfigApp 3,000 (1,700 of them `resource.h`), Client 4,700. The input engine is done.
 
 ## Real typing on three Windows machines
 
@@ -93,4 +94,4 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 ## Branches the maintainer can delete
 
-`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`, `ci/faster-build`, `ci/faster-build-master`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
+`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`, `ci/faster-build`, `ci/faster-build-master`, `feature/rust-dictionary-loading`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
