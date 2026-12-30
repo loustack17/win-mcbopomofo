@@ -102,6 +102,9 @@ therefore never claimed, and a declined printable ASCII digit or punctuation is
 synchronously inserted through TSF when both the previous and current
 composition/candidate state are empty, no TIP composition exists, and Ctrl, Alt,
 and Windows keys are absent.
+A declined digit or punctuation whose reply also delivers text kept from an
+earlier composition is inserted after that text, even if that composition is
+still shown.
 The actual key callback reports the key as eaten only after SetText succeeds;
 failure before writing leaves it uneaten. If a later cleanup operation fails,
 the already written key remains eaten to prevent duplicate insertion. Failures

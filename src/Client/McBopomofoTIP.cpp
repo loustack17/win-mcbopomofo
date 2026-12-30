@@ -905,18 +905,18 @@ STDAPI McBopomofoTIP::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam,
       //     lastState_.consumed, lastState_.commitString.c_str(),
       //     lastState_.composingBuffer.c_str());
 
-      if (lastState_.consumed || hasCommit) {
-        applyStateToContext_(pic, lastState_, "");
-      } else if (McBopomofo::TSF::ShouldCommitNativeAscii(
-                     previousState, lastState_, req.ascii,
-                     IsOtherModifierPressed(keyboardState),
-                     pComposition_ != nullptr)) {
+      if (McBopomofo::TSF::ShouldCommitNativeAscii(
+              previousState, lastState_, req.ascii,
+              IsOtherModifierPressed(keyboardState),
+              pComposition_ != nullptr)) {
         auto literalState = lastState_;
         literalState.consumed = true;
-        literalState.commitString.assign(1, static_cast<char>(req.ascii));
+        literalState.commitString.push_back(static_cast<char>(req.ascii));
         const bool written = applyStateToContext_(pic, literalState, "native-ascii ");
         *pfEaten = written ? TRUE : FALSE;
         LogDiagnostic("native-ascii written=%d", written);
+      } else if (lastState_.consumed || hasCommit) {
+        applyStateToContext_(pic, lastState_, "");
       }
     } else {
       LogDiagnostic("key-down IPC response invalid");
