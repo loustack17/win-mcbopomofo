@@ -122,4 +122,51 @@ mod tests {
         assert_eq!(read("mcbopomofo_server.log.3"), "2");
         assert!(!directory.path().join("mcbopomofo_server.log.4").exists());
     }
+
+    #[test]
+    fn a_line_names_its_process_time_and_level() {
+        for (level, name) in [
+            (Level::Error, "ERROR"),
+            (Level::Info, "INFO"),
+            (Level::Warn, "WARN"),
+            (Level::Debug, "DEBUG"),
+        ] {
+            let written = line(42, Duration::from_micros(1_500_900), level, b"text \xff");
+            let prefix = format!("[42][+1500ms] [{name}] text ");
+            let expected = [prefix.as_bytes(), b"\xff", LINE_END.as_bytes()].concat();
+            assert_eq!(written, expected);
+        }
+    }
+
+    #[test]
+    fn a_log_below_its_limit_is_appended_to() {
+        let directory = TemporaryDirectory::new();
+        let log = directory.path().join(FILE_NAME);
+        for line in ["12", "34"] {
+            append(&log, line.as_bytes(), 3).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&log).unwrap(), "1234");
+        assert!(!directory.path().join("mcbopomofo_server.log.1").exists());
+    }
+
+    /// No test enables the log, so this one sees it as it starts.
+    #[test]
+    fn nothing_is_built_or_written_while_off() {
+        struct Unbuildable;
+        impl fmt::Display for Unbuildable {
+            fn fmt(&self, _: &mut fmt::Formatter) -> fmt::Result {
+                panic!("built while logging is off");
+            }
+        }
+        assert!(!is_enabled());
+        let marker = format!("written while off by test {}", std::process::id());
+
+        info(format_args!("{Unbuildable}"));
+        warn(format_args!("{Unbuildable}"));
+        write(Level::Error, marker.as_bytes());
+
+        let written = fs::read(path()).unwrap_or_default();
+        let marker = marker.as_bytes();
+        assert!(!written.windows(marker.len()).any(|part| part == marker));
+    }
 }

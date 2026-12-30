@@ -34,9 +34,18 @@ impl WatchedFile {
         })
     }
 
-    fn record(&mut self) {
-        let file = fs::metadata(&self.path);
-        self.loaded = file.and_then(|file| file.modified()).ok();
+    /// A file that cannot be read, as while another program locks it, is tried
+    /// again at the next check.
+    fn load_into(&mut self, dictionary: &mut Dictionary, kind: DictionaryFile) -> bool {
+        let path = self.path.display();
+        let modified = fs::metadata(&self.path).and_then(|file| file.modified());
+        let result = dictionary.load(kind, &self.path);
+        match &result {
+            Ok(()) => log::info(format_args!("Loaded {path}")),
+            Err(error) => log::warn(format_args!("Failed to load {path}: {error}")),
+        }
+        self.loaded = modified.ok().filter(|_| result.is_ok());
+        result.is_ok()
     }
 }
 
@@ -92,14 +101,10 @@ impl UserFiles {
     }
 
     fn load_phrases(&mut self, dictionary: &mut Dictionary) {
-        for (file, kind) in [
-            (&mut self.phrases, DictionaryFile::UserPhrases),
-            (&mut self.excluded, DictionaryFile::ExcludedPhrases),
-        ] {
-            file.record();
-            dictionary.load(kind, &file.path);
-            log::info(format_args!("Loaded {}", file.path.display()));
-        }
+        self.phrases
+            .load_into(dictionary, DictionaryFile::UserPhrases);
+        self.excluded
+            .load_into(dictionary, DictionaryFile::ExcludedPhrases);
     }
 
     fn reload_replacements(&mut self, dictionary: &mut Dictionary) {
@@ -107,14 +112,12 @@ impl UserFiles {
         if !file.path.exists() {
             if dictionary.replacement_enabled {
                 dictionary.replacement_enabled = false;
-                file.record();
+                file.loaded = None;
                 log::info(format_args!("Phrase replacement disabled"));
             }
         } else if file.has_changed() {
-            file.record();
-            dictionary.load(DictionaryFile::Replacements, &file.path);
-            dictionary.replacement_enabled = true;
-            log::info(format_args!("Loaded {}", file.path.display()));
+            let loaded = file.load_into(dictionary, DictionaryFile::Replacements);
+            dictionary.replacement_enabled |= loaded;
         }
     }
 }
@@ -149,3 +152,7 @@ fn move_line(line: &str, source: &Path, target: &Path) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+#[path = "user_files_tests.rs"]
+mod tests;

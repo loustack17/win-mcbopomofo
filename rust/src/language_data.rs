@@ -41,8 +41,8 @@ impl LanguageData {
 
     /// A file that cannot be read unloads the model.
     pub fn load_model(&mut self, path: &Path) {
-        self.dictionary.load(DictionaryFile::Model, path);
-        log_loading(path, self.is_model_loaded());
+        let loaded = self.dictionary.load(DictionaryFile::Model, path);
+        log_loading(path, loaded.is_ok());
     }
 
     pub fn is_model_loaded(&self) -> bool {
@@ -90,9 +90,10 @@ impl LanguageData {
     }
 
     fn load_associated_phrases(&mut self, path: &Path) {
-        self.dictionary
+        let loaded = self
+            .dictionary
             .load(DictionaryFile::AssociatedPhrases, path);
-        log_loading(path, self.dictionary.has_associated_phrases());
+        log_loading(path, loaded.is_ok());
     }
 }
 
@@ -102,5 +103,86 @@ fn log_loading(path: &Path, loaded: bool) {
         log::info(format_args!("Loaded {path}"));
     } else {
         log::warn(format_args!("Failed to load {path}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{JUNE_2026, TemporaryDirectory, sorted_table_text};
+
+    fn data_directory() -> TemporaryDirectory {
+        let data = TemporaryDirectory::new();
+        data.write(MODEL_FILE, &sorted_table_text("s 甲 -3.5\n"));
+        data
+    }
+
+    fn values(words: &LanguageData) -> Vec<String> {
+        let unigrams = words.dictionary.unigrams("s", JUNE_2026);
+        unigrams.into_iter().map(|unigram| unigram.value).collect()
+    }
+
+    fn add() -> Effect {
+        Effect::AddUserPhrase {
+            reading: "s".to_owned(),
+            phrase: "乙".to_owned(),
+        }
+    }
+
+    fn exclude() -> Effect {
+        Effect::ExcludeUserPhrase {
+            reading: "s".to_owned(),
+            phrase: "乙".to_owned(),
+        }
+    }
+
+    #[test]
+    fn phrase_edits_are_carried_out_in_order() {
+        for (effects, expected) in [
+            (vec![add()], ["乙", "甲"].as_slice()),
+            (vec![add(), Effect::Beep, exclude()], &["甲"]),
+            (vec![exclude(), Effect::Redraw, add()], &["乙", "甲"]),
+        ] {
+            let data = data_directory();
+            let user = TemporaryDirectory::new();
+            let mut words = LanguageData::open(data.path(), Some(user.path()));
+            words.carry_out_phrase_edits(&effects);
+            assert_eq!(values(&words), expected, "{effects:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_user_directory_edits_are_ignored() {
+        let data = data_directory();
+        let mut words = LanguageData::open(data.path(), None);
+
+        words.carry_out_phrase_edits(&[add()]);
+        words.reload_changed_user_files();
+
+        assert_eq!(values(&words), ["甲"]);
+    }
+
+    #[test]
+    fn a_model_that_cannot_be_read_unloads_the_model() {
+        let data = data_directory();
+        let mut words = LanguageData::open(data.path(), None);
+        assert!(words.is_model_loaded());
+
+        words.load_model(&data.path().join("missing.txt"));
+        assert!(!words.is_model_loaded());
+
+        words.load_model(&data.path().join(MODEL_FILE));
+        assert!(words.is_model_loaded());
+    }
+
+    #[test]
+    fn the_converter_applies_while_enabled() {
+        let data = data_directory();
+        let mut words = LanguageData::open(data.path(), None);
+        words.set_converter(Box::new(|value| format!("{value}!")));
+        assert_eq!(values(&words), ["甲"]);
+
+        words.set_converter_enabled(true);
+        assert_eq!(values(&words), ["甲!"]);
     }
 }

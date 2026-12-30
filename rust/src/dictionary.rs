@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::associated_phrases::{self, Phrase};
@@ -91,29 +92,33 @@ impl fmt::Debug for Dictionary {
 }
 
 impl Dictionary {
-    pub fn load(&mut self, file: DictionaryFile, path: &Path) {
-        let open_table = || PhraseTable::open(path).ok();
-        // Copied instead of mapped, so that the user can still edit the file.
-        let read_text = || fs::read(path).unwrap_or_default();
+    /// A table that cannot be opened is unloaded. A file of the user counts as
+    /// empty when it is missing, and keeps what was loaded when it cannot be read.
+    pub fn load(&mut self, file: DictionaryFile, path: &Path) -> io::Result<()> {
         match file {
-            DictionaryFile::Model => self.model = open_table(),
-            DictionaryFile::AssociatedPhrases => self.associated_phrases = open_table(),
+            DictionaryFile::Model => {
+                self.model = None;
+                self.model = Some(PhraseTable::open(path)?);
+            }
+            DictionaryFile::AssociatedPhrases => {
+                self.associated_phrases = None;
+                self.associated_phrases = Some(PhraseTable::open(path)?);
+            }
             DictionaryFile::UserPhrases => {
-                self.user_phrases = PhrasesByReading::parse(&read_text());
+                self.user_phrases = PhrasesByReading::parse(&read_if_present(path)?);
             }
             DictionaryFile::ExcludedPhrases => {
-                self.excluded_phrases = PhrasesByReading::parse(&read_text());
+                self.excluded_phrases = PhrasesByReading::parse(&read_if_present(path)?);
             }
-            DictionaryFile::Replacements => self.replacements = Replacements::parse(&read_text()),
+            DictionaryFile::Replacements => {
+                self.replacements = Replacements::parse(&read_if_present(path)?);
+            }
         }
+        Ok(())
     }
 
     pub fn is_model_loaded(&self) -> bool {
         self.model.is_some()
-    }
-
-    pub fn has_associated_phrases(&self) -> bool {
-        self.associated_phrases.is_some()
     }
 
     pub fn unigrams(&self, reading: &str, now: Timestamp) -> Vec<Unigram> {
@@ -207,6 +212,14 @@ impl Dictionary {
         replacement
             .filter(|_| self.replacement_enabled)
             .unwrap_or(value)
+    }
+}
+
+/// Copied instead of mapped, so that the user can still edit the file.
+fn read_if_present(path: &Path) -> io::Result<Vec<u8>> {
+    match fs::read(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        content => content,
     }
 }
 
@@ -362,7 +375,9 @@ s-s 丙 -4
             "/../data/associated-phrases-v2.txt"
         );
         let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::AssociatedPhrases, path.as_ref());
+        dictionary
+            .load(DictionaryFile::AssociatedPhrases, path.as_ref())
+            .unwrap();
         let cases: [Ranking; 3] = [
             (
                 "麻",
@@ -524,7 +539,9 @@ s-s 丙 -4
 
     fn load_shipped_model(dictionary: &mut Dictionary, name: &str) {
         let data = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
-        dictionary.load(DictionaryFile::Model, &data.join(name));
+        dictionary
+            .load(DictionaryFile::Model, &data.join(name))
+            .unwrap();
     }
 
     #[test]
@@ -623,7 +640,7 @@ s-s 丙 -4
         for (name, content, reading, expected) in cases {
             let path = directory.write(name, content);
             let mut dictionary = Dictionary::default();
-            dictionary.load(DictionaryFile::UserPhrases, &path);
+            dictionary.load(DictionaryFile::UserPhrases, &path).unwrap();
             assert_eq!(values(&dictionary, reading), expected, "{name}");
             assert_eq!(
                 dictionary.has_unigrams(reading, JUNE_2026),
@@ -655,7 +672,7 @@ s-s 丙 -4
             ),
         ] {
             let path = directory.write(name, content);
-            dictionary.load(file, &path);
+            dictionary.load(file, &path).unwrap();
         }
         assert_eq!(values(&dictionary, "ㄅ-ㄆ"), ["台", "行"]);
 
@@ -668,11 +685,13 @@ s-s 丙 -4
         let directory = TemporaryDirectory::new();
         let path = directory.write("data.txt", "詞 ㄅ-ㄆ\n孤\n");
         let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::UserPhrases, &path);
+        dictionary.load(DictionaryFile::UserPhrases, &path).unwrap();
         assert!(dictionary.has_unigrams("ㄅ-ㄆ", JUNE_2026));
 
         let missing = directory.path().join("data.txt.missing");
-        dictionary.load(DictionaryFile::UserPhrases, &missing);
+        dictionary
+            .load(DictionaryFile::UserPhrases, &missing)
+            .unwrap();
         assert!(!dictionary.has_unigrams("ㄅ-ㄆ", JUNE_2026));
     }
 
@@ -684,8 +703,10 @@ s-s 丙 -4
         let user = directory.write("data.txt", "詞 ㄅ-ㄆ\n");
         let excluded = directory.write("exclude-phrases.txt", "語 ㄅ-ㄆ\n");
         let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::UserPhrases, &user);
-        dictionary.load(DictionaryFile::ExcludedPhrases, &excluded);
+        dictionary.load(DictionaryFile::UserPhrases, &user).unwrap();
+        dictionary
+            .load(DictionaryFile::ExcludedPhrases, &excluded)
+            .unwrap();
 
         let temporary = directory.write("data.txt.tmp", "");
         fs::rename(temporary, user).unwrap();
