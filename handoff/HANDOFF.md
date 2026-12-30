@@ -41,7 +41,7 @@ Why the label stayed behind: an editor that loses the focus ends the composition
 
 ## Next
 
-In progress on `feature/language-bar-settings` (2.0.0-alpha.16): the language bar asks the server to switch settings instead of writing the file from inside the host program. `CMD_GET_SETTINGS` keeps its format, because DLLs of the previous version reject additional fields.
+In progress: PR #25 (`feature/language-bar-settings`, 2.0.0-alpha.16): the language bar asks the server to switch settings instead of writing the file from inside the host program. `CMD_GET_SETTINGS` keeps its format, because DLLs of the previous version reject additional fields.
 
 `master` has PR #23, which fixes user names that are not ASCII. When `master` is merged into `rust`, keep the Rust side of the files that are gone there.
 
