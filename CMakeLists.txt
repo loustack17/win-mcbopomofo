@@ -24,7 +24,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
 # Common settings for MSVC
 if(MSVC)
-    add_compile_options(/W4 /WX- /EHsc /utf-8 /FS /GR)
+    add_compile_options(/W4 /WX- /EHsc /utf-8 /FS /GR /MP)
     add_definitions(-D_CRT_SECURE_NO_WARNINGS -DNOMINMAX)
 
     # Use Static CRT (/MT) for Release builds to avoid VCRUNTIME140.dll dependency issues in COM host processes
@@ -137,3 +137,13 @@ add_executable(PipeTest tests/PipeTest.cpp)
 target_include_directories(PipeTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
 target_link_libraries(PipeTest PRIVATE Common gtest_main)
 add_test(NAME PipeTest COMMAND PipeTest)
+
+# Every test executable, including the ones CTest does not run.
+get_property(root_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+add_custom_target(Tests)
+foreach(target IN LISTS root_targets)
+    get_target_property(type ${target} TYPE)
+    if(type STREQUAL "EXECUTABLE")
+        add_dependencies(Tests ${target})
+    endif()
+endforeach()
