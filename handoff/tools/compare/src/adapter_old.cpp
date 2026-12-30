@@ -11,6 +11,7 @@
 #undef _WIN32
 
 #include "KeyHandler.h"
+#include "KeyboardLayout.h"
 #include "WindowsKeyBridge.h"
 #include "adapter.h"
 
@@ -109,6 +110,41 @@ std::unique_ptr<InputController> makeController(const Env& env) {
 
 bool pressKey(InputController& controller, const IPC::KeyEventPayload& key) {
   return controller.handleKey(mapIpcKey(key));
+}
+
+void applySetting(InputController& c, const Cfg& cfg, Setting setting) {
+  static const KeyboardLayout layouts[] = {KeyboardLayout::Standard, KeyboardLayout::ETen, KeyboardLayout::Hsu,
+                                           KeyboardLayout::ETen26, KeyboardLayout::IBM, KeyboardLayout::HanyuPinyin};
+  static const char* const keys[] = {"123456789", "asdfghjkl", "asdfzxcvb", "bogus"};
+  static const char* const actions[] = {"None", "JK", "HL", "bogus"};
+  switch (setting) {
+    case sMode: c.setInputMode(cfg.mode ? InputMode::PlainBopomofo : InputMode::McBopomofo); break;
+    case sLayout: c.setKeyboardLayout(layouts[cfg.layout]); break;
+    case sAfter: c.setSelectPhraseAfterCursorAsCandidate(cfg.after); break;
+    case sMoveCursor: c.setMoveCursorAfterSelection(cfg.moveCursor); break;
+    case sLower: c.setPutLowercaseLettersToComposingBuffer(cfg.lower); break;
+    case sEscClears: c.setEscKeyClearsEntireComposingBuffer(cfg.escClears); break;
+    case sShiftEnter: c.setShiftEnterEnabled(cfg.shiftEnter); break;
+    case sCtrlEnter: c.setCtrlEnterKeyBehavior(static_cast<KeyHandlerCtrlEnter>(cfg.ctrlEnter)); break;
+    case sAssociated: c.setAssociatedPhrasesEnabled(cfg.associated); break;
+    case sHalfWidth: c.setHalfWidthPunctuationEnabled(cfg.halfWidth); break;
+    case sConvert: c.setChineseConversionEnabled(cfg.convert); break;
+    case sAnnotation: c.setBopomofoFontAnnotationSupportEnabled(cfg.annotation); break;
+    case sRepeated: c.setRepeatedPunctuationToSelectCandidateEnabled(cfg.repeated); break;
+    case sUsage: c.setCandidateUsageOrderEnabled(cfg.usage); break;
+    case sSpaceChooses: c.setChooseCandidateUsingSpace(cfg.spaceChooses); break;
+    case sKeys: c.setCandidateKeys(keys[cfg.keys]); break;
+    case sKeyCount: c.setCandidateKeysCount(cfg.keyCount); break;
+    case sVertical: c.setCandidateWindowVertical(cfg.vertical); break;
+    case sAction: c.setSelectionAction(actions[cfg.action]); break;
+    case sFont: c.setCandidateFontSize(cfg.font); break;
+    case sBeep: c.setBeepOnError(cfg.beep); break;
+    default: break;
+  }
+}
+
+void applyConfig(InputController& controller, const Cfg& cfg) {
+  for (int s = 0; s <= sBeep; ++s) applySetting(controller, cfg, static_cast<Setting>(s));
 }
 
 void toggleConversion(InputController& controller, bool) { controller.toggleChineseConversion(); }

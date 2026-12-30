@@ -8,7 +8,6 @@
 
 #include <array>
 
-#include "KeyboardLayout.h"
 #include "adapter.h"
 #include "pool.h"
 #include <windows.h>
@@ -110,15 +109,6 @@ static uint64_t fnv(const std::string& s, uint64_t h = 1469598103934665603ull) {
 }
 
 // ---------------------------------------------------------------- settings
-struct Cfg {
-  int mode = 0, layout = 0, after = 0, moveCursor = 0, lower = 0, escClears = 0, shiftEnter = 1, ctrlEnter = 0,
-      associated = 0, halfWidth = 0, convert = 0, annotation = 0, repeated = 0, usage = 0, spaceChooses = 1,
-      keys = 0, keyCount = 9, vertical = 0, action = 0, font = 16, beep = 1, color = 0, replacement = 0;
-};
-enum Setting {
-  sMode, sLayout, sAfter, sMoveCursor, sLower, sEscClears, sShiftEnter, sCtrlEnter, sAssociated, sHalfWidth, sConvert,
-  sAnnotation, sRepeated, sUsage, sSpaceChooses, sKeys, sKeyCount, sVertical, sAction, sFont, sBeep, sColor, sReplacement, sCount
-};
 static const char* kSettingName[] = {"mode", "layout", "after", "moveCursor", "lower", "escClears", "shiftEnter", "ctrlEnter",
   "associated", "halfWidth", "convert", "annotation", "repeated", "usage", "spaceChooses", "candidateKeys", "keyCount",
   "vertical", "selectionAction", "fontSize", "beep", "colors", "replacement"};
@@ -126,11 +116,6 @@ static int Cfg::* const kField[] = {&Cfg::mode, &Cfg::layout, &Cfg::after, &Cfg:
   &Cfg::shiftEnter, &Cfg::ctrlEnter, &Cfg::associated, &Cfg::halfWidth, &Cfg::convert, &Cfg::annotation, &Cfg::repeated,
   &Cfg::usage, &Cfg::spaceChooses, &Cfg::keys, &Cfg::keyCount, &Cfg::vertical, &Cfg::action, &Cfg::font, &Cfg::beep,
   &Cfg::color, &Cfg::replacement};
-static const KeyboardLayout kLayouts[] = {KeyboardLayout::Standard, KeyboardLayout::ETen, KeyboardLayout::Hsu,
-                                          KeyboardLayout::ETen26, KeyboardLayout::IBM, KeyboardLayout::HanyuPinyin};
-static const char* kKeys[] = {"123456789", "asdfghjkl", "asdfzxcvb", "bogus"};
-static const char* kActions[] = {"None", "JK", "HL", "bogus"};
-
 static int randomValue(Rng& r, int setting) {
   switch (setting) {
     case sMode: return r.chance(22);
@@ -230,40 +215,22 @@ struct Session {
     else std::filesystem::remove(path);
     harness::reloadUserFiles(*env.language);
   }
+  void applyColor() {
+    IPC::CandidateWindowColors colors;
+    colors.text += cfg.color;
+    c->setCandidateWindowColors(colors);
+  }
   void apply(int setting) {
     switch (setting) {
-      case sMode: c->setInputMode(cfg.mode ? InputMode::PlainBopomofo : InputMode::McBopomofo); break;
-      case sLayout: c->setKeyboardLayout(kLayouts[cfg.layout]); break;
-      case sAfter: c->setSelectPhraseAfterCursorAsCandidate(cfg.after); break;
-      case sMoveCursor: c->setMoveCursorAfterSelection(cfg.moveCursor); break;
-      case sLower: c->setPutLowercaseLettersToComposingBuffer(cfg.lower); break;
-      case sEscClears: c->setEscKeyClearsEntireComposingBuffer(cfg.escClears); break;
-      case sShiftEnter: c->setShiftEnterEnabled(cfg.shiftEnter); break;
-      case sCtrlEnter: c->setCtrlEnterKeyBehavior(static_cast<KeyHandlerCtrlEnter>(cfg.ctrlEnter)); break;
-      case sAssociated: c->setAssociatedPhrasesEnabled(cfg.associated); break;
-      case sHalfWidth: c->setHalfWidthPunctuationEnabled(cfg.halfWidth); break;
-      case sConvert: c->setChineseConversionEnabled(cfg.convert); break;
-      case sAnnotation: c->setBopomofoFontAnnotationSupportEnabled(cfg.annotation); break;
-      case sRepeated: c->setRepeatedPunctuationToSelectCandidateEnabled(cfg.repeated); break;
-      case sUsage: c->setCandidateUsageOrderEnabled(cfg.usage); break;
-      case sSpaceChooses: c->setChooseCandidateUsingSpace(cfg.spaceChooses); break;
-      case sKeys: c->setCandidateKeys(kKeys[cfg.keys]); break;
-      case sKeyCount: c->setCandidateKeysCount(cfg.keyCount); break;
-      case sVertical: c->setCandidateWindowVertical(cfg.vertical); break;
-      case sAction: c->setSelectionAction(kActions[cfg.action]); break;
-      case sFont: c->setCandidateFontSize(cfg.font); break;
-      case sBeep: c->setBeepOnError(cfg.beep); break;
-      case sColor: {
-        IPC::CandidateWindowColors colors;
-        colors.text += cfg.color;
-        c->setCandidateWindowColors(colors);
-        break;
-      }
+      case sColor: applyColor(); break;
       case sReplacement: offerReplacements(cfg.replacement); break;
+      default: harness::applySetting(*c, cfg, static_cast<Setting>(setting));
     }
   }
   void applyAll() {
-    for (int s = 0; s < sCount; ++s) apply(s);
+    harness::applyConfig(*c, cfg);
+    applyColor();
+    offerReplacements(cfg.replacement);
   }
   void run(const Ev& e) {
     ui.state.commitString.clear();  // main.cpp does this before every request

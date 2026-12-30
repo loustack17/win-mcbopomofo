@@ -9,6 +9,20 @@
 #include "InputController.h"
 #include "Ipc.h"
 
+// The configuration the driver chooses. Layouts, candidate keys and selection
+// actions are numbered in the order the settings offer them; a number past the
+// last one stands for a text that the settings file does not know.
+struct Cfg {
+  int mode = 0, layout = 0, after = 0, moveCursor = 0, lower = 0, escClears = 0, shiftEnter = 1, ctrlEnter = 0,
+      associated = 0, halfWidth = 0, convert = 0, annotation = 0, repeated = 0, usage = 0, spaceChooses = 1,
+      keys = 0, keyCount = 9, vertical = 0, action = 0, font = 16, beep = 1, color = 0, replacement = 0;
+};
+// The settings up to sBeep are the input session's and differ between the trees.
+enum Setting {
+  sMode, sLayout, sAfter, sMoveCursor, sLower, sEscClears, sShiftEnter, sCtrlEnter, sAssociated, sHalfWidth, sConvert,
+  sAnnotation, sRepeated, sUsage, sSpaceChooses, sKeys, sKeyCount, sVertical, sAction, sFont, sBeep, sColor, sReplacement, sCount
+};
+
 namespace harness {
 
 // The localized texts. The old tree gets them through virtual methods, a tree
@@ -53,6 +67,10 @@ struct Env {
 
 std::unique_ptr<McBopomofo::InputController> makeController(const Env& env);
 bool pressKey(McBopomofo::InputController& controller, const McBopomofo::IPC::KeyEventPayload& key);
+// Takes over one of the input session's settings.
+void applySetting(McBopomofo::InputController& controller, const Cfg& cfg, Setting setting);
+// Takes over all of them, as after a start or when the settings file changes.
+void applyConfig(McBopomofo::InputController& controller, const Cfg& cfg);
 // As from the tray menu, which only the old tree has.
 void toggleConversion(McBopomofo::InputController& controller, bool wasEnabled);
 // The state's name, for coverage counters only; "" when the tree cannot tell.
