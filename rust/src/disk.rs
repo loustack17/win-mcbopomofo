@@ -3,7 +3,8 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -23,14 +24,23 @@ pub fn modification_time(path: &Path) -> Option<SystemTime> {
 
 /// Gives the file its new content, or leaves it as it was.
 pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
-    let mut temporary_path = OsString::from(path);
-    temporary_path.push(".tmp");
-    let replaced = write_through(Path::new(&temporary_path), content)
+    let temporary_path = unique_temporary_path(path);
+    let replaced = write_through(&temporary_path, content)
         .and_then(|()| retry_while_held(|| fs::rename(&temporary_path, path), thread::sleep));
     if replaced.is_err() {
         let _ = fs::remove_file(&temporary_path);
     }
     replaced
+}
+
+/// The settings program and the server may save the same file at the same time.
+fn unique_temporary_path(path: &Path) -> PathBuf {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let process = std::process::id();
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let mut unique = OsString::from(path);
+    unique.push(format!(".{process}-{count}.tmp"));
+    unique.into()
 }
 
 /// Reaches the disk before returning, so that a power cut after the rename
@@ -108,6 +118,16 @@ mod tests {
 
     fn entries_of(directory: &TemporaryDirectory) -> usize {
         fs::read_dir(directory.path()).unwrap().count()
+    }
+
+    #[test]
+    fn every_replacement_has_a_temporary_file_of_its_own() {
+        let path = Path::new("directory/file.ini");
+        let first = unique_temporary_path(path);
+        assert_ne!(first, unique_temporary_path(path));
+        assert_eq!(first.parent(), path.parent());
+        let process = std::process::id().to_string();
+        assert!(first.to_string_lossy().contains(&process));
     }
 
     #[test]

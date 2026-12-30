@@ -185,9 +185,10 @@ mod tests {
     fn the_file_is_kept_when_its_new_content_cannot_be_written() {
         let directory = TemporaryDirectory::new();
         let content = "詞 ㄘˊ\na b\n".as_bytes();
-        let path = file_holding(&directory, content);
-        // Nothing can be written where a directory is.
-        fs::create_dir(directory.path().join("phrases.txt.tmp")).unwrap();
+        // No name can be longer than 255 characters, so that there is none left
+        // for the temporary file.
+        let path = directory.path().join("p".repeat(255));
+        fs::write(&path, content).unwrap();
 
         assert!(remove_line(&path, WANTED).is_err());
         assert_eq!(fs::read(&path).unwrap(), content);
