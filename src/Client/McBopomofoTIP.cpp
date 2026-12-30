@@ -1261,11 +1261,10 @@ void McBopomofoTIP::updateProcessDisabledState_() {
 
 bool McBopomofoTIP::shouldToggleOpenCloseWithShift_() const {
   const ULONGLONG now = GetTickCount64();
-  if (shiftSettingsRefreshTick_ != 0 &&
-      now - shiftSettingsRefreshTick_ < 1000) {
+  if (!shiftSettingInterval_.isOver(now)) {
     return shiftToggleEnabled_;
   }
-  shiftSettingsRefreshTick_ = now;
+  shiftSettingInterval_.restart(now);
   McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
   std::string response;
   if (!pipe.Call(McBopomofo::IPC::SerializeGetSettings(), response)) {
@@ -1286,11 +1285,9 @@ bool McBopomofoTIP::shouldToggleOpenCloseWithShift_() const {
 
 McBopomofo::IPC::LanguageBarSettingsPayload
 McBopomofoTIP::LanguageBarSettings() {
-  if (languageBarSettingsTick_ != 0 &&
-      GetTickCount64() - languageBarSettingsTick_ < 1000) {
-    return languageBarSettings_;
-  }
-  return FetchLanguageBarSettings();
+  return languageBarInterval_.isOver(GetTickCount64())
+             ? FetchLanguageBarSettings()
+             : languageBarSettings_;
 }
 
 McBopomofo::IPC::LanguageBarSettingsPayload
@@ -1309,7 +1306,7 @@ void McBopomofoTIP::ToggleSetting(McBopomofo::IPC::ToggledSetting setting) {
 // A failed request keeps the last values, and counts as asked so that a missing
 // server is not asked in a loop.
 void McBopomofoTIP::requestLanguageBarSettings_(const std::string& request) {
-  languageBarSettingsTick_ = GetTickCount64();
+  languageBarInterval_.restart(GetTickCount64());
   McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
   std::string response;
   McBopomofo::IPC::LanguageBarSettingsPayload payload;

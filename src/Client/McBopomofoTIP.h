@@ -29,6 +29,7 @@
 #include <string>
 
 #include "Ipc.h"
+#include "QueryInterval.h"
 #include "ShiftKeyState.h"
 #include "TsfUiElement.h"
 
@@ -148,9 +149,9 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   class CLangBarButton* pSettingsButton_;
 
   McBopomofo::TSF::ShiftKeyState shiftKeyState_;
-  mutable ULONGLONG shiftSettingsRefreshTick_ = 0;
+  mutable McBopomofo::TSF::QueryInterval shiftSettingInterval_;
   mutable bool shiftToggleEnabled_ = true;
-  ULONGLONG languageBarSettingsTick_ = 0;
+  McBopomofo::TSF::QueryInterval languageBarInterval_;
   McBopomofo::IPC::LanguageBarSettingsPayload languageBarSettings_;
   bool processDisabled_ = false;
   bool shiftPreservedKeyRegistered_ = false;
