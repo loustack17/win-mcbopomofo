@@ -4,6 +4,8 @@
 #include <string>
 #include <thread>
 
+#include "Ipc.h"
+
 namespace typing_test {
 
 // The installed input method on a machine whose user data may be thrown away.
@@ -21,13 +23,12 @@ void StopServer();
 // until the calling thread does.
 void ActivateInputMethod();
 
-// The server has no pipe for a moment after each request, and the text service
-// drops a key that arrives then.
 bool Is32BitTextServiceRegistered();
 
-// Sends the reset that the text service of another program sends when that
-// program loses the focus, and returns the text handed to it in reply.
-std::string ResetAsAnotherProgram();
+// What the text service of another program sends and receives.
+McBopomofo::IPC::StateUpdatePayload TypeAsAnotherProgram(char character);
+// Sent when that program loses the focus.
+McBopomofo::IPC::StateUpdatePayload ResetAsAnotherProgram();
 
 // Keeps querying the server, as the text service in other programs does, for as
 // long as it lives.

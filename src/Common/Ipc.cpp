@@ -24,6 +24,7 @@
 #include "Ipc.h"
 
 #include <sstream>
+#include <string_view>
 
 namespace McBopomofo {
 namespace IPC {
@@ -73,6 +74,31 @@ bool HasNoTrailingData(std::istringstream& ss) {
   return ss.peek() == std::char_traits<char>::eof();
 }
 
+// The client id is the last field, which earlier versions did not send. Its
+// label keeps it from being taken for one of the numbers they did send.
+constexpr std::string_view kClientIdLabel = "client=";
+
+void WriteClientId(std::ostringstream& ss, uint64_t clientId) {
+  ss << kClientIdLabel << clientId << "\n";
+}
+
+bool ParseClientId(const std::string& line, uint64_t& clientId) {
+  if (!line.starts_with(kClientIdLabel)) return false;
+  try {
+    clientId = std::stoull(line.substr(kClientIdLabel.size()));
+  } catch (...) {
+    return false;
+  }
+  return true;
+}
+
+bool ReadClientId(std::istringstream& ss, uint64_t& clientId) {
+  clientId = 0;
+  std::string line;
+  if (!std::getline(ss, line)) return true;
+  return ParseClientId(line, clientId) && HasNoTrailingData(ss);
+}
+
 }  // namespace
 
 // Extremely simple and fast newline-delimited serialization
@@ -90,6 +116,7 @@ std::string SerializeKeyEvent(const KeyEventPayload& payload) {
      << payload.anchorTop << "\n"
      << payload.anchorRight << "\n"
      << payload.anchorBottom << "\n";
+  WriteClientId(ss, payload.clientId);
   return ss.str();
 }
 
@@ -101,7 +128,8 @@ bool DeserializeKeyEvent(const std::string& data, KeyEventPayload& payload) {
     lines.push_back(line);
   }
 
-  if (lines.size() != 11) return false;
+  const bool hasClientId = lines.size() == 12;
+  if (lines.size() != 11 && !hasClientId) return false;
   try {
     if (std::stoi(lines[0]) != (int)Command::CMD_KEY_EVENT) return false;
     payload.vk = std::stoul(lines[1]);
@@ -118,12 +146,14 @@ bool DeserializeKeyEvent(const std::string& data, KeyEventPayload& payload) {
     return false;
   }
 
-  return true;
+  payload.clientId = 0;
+  return !hasClientId || ParseClientId(lines[11], payload.clientId);
 }
 
 std::string SerializeSelectCandidate(const SelectCandidatePayload& payload) {
   std::ostringstream ss;
   ss << (int)Command::CMD_SELECT_CANDIDATE << "\n" << payload.index << "\n";
+  WriteClientId(ss, payload.clientId);
   return ss.str();
 }
 
@@ -142,24 +172,27 @@ bool DeserializeSelectCandidate(const std::string& data,
     return false;
   }
 
-  return HasNoTrailingData(ss);
+  return ReadClientId(ss, payload.clientId);
 }
 
-std::string SerializeReset() {
+std::string SerializeReset(const ResetPayload& payload) {
   std::ostringstream ss;
   ss << (int)Command::CMD_RESET << "\n";
+  WriteClientId(ss, payload.clientId);
   return ss.str();
 }
 
-bool IsResetCommand(const std::string& data) {
+bool DeserializeReset(const std::string& data, ResetPayload& payload) {
   std::istringstream ss(data);
   std::string line;
-  if (!std::getline(ss, line)) return false;
   try {
-    return std::stoi(line) == (int)Command::CMD_RESET;
+    if (!std::getline(ss, line)) return false;
+    if (std::stoi(line) != (int)Command::CMD_RESET) return false;
   } catch (...) {
     return false;
   }
+
+  return ReadClientId(ss, payload.clientId);
 }
 
 std::string SerializeReloadSettings() {

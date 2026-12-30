@@ -163,3 +163,42 @@ TEST(IpcTest, KeyEventRejectsPayloadWithRemovedDpiScale) {
   IPC::KeyEventPayload decoded;
   EXPECT_FALSE(IPC::DeserializeKeyEvent(removedDpiScalePayload, decoded));
 }
+
+TEST(IpcTest, ClientIdsRoundTrip) {
+  constexpr uint64_t kClientId = 0x123456789ABCDEF0;
+
+  IPC::KeyEventPayload key{};
+  key.clientId = kClientId;
+  IPC::KeyEventPayload decodedKey{};
+  ASSERT_TRUE(
+      IPC::DeserializeKeyEvent(IPC::SerializeKeyEvent(key), decodedKey));
+  EXPECT_EQ(decodedKey.clientId, kClientId);
+
+  IPC::SelectCandidatePayload selection{3, kClientId};
+  IPC::SelectCandidatePayload decodedSelection{};
+  ASSERT_TRUE(IPC::DeserializeSelectCandidate(
+      IPC::SerializeSelectCandidate(selection), decodedSelection));
+  EXPECT_EQ(decodedSelection.index, 3);
+  EXPECT_EQ(decodedSelection.clientId, kClientId);
+
+  IPC::ResetPayload reset;
+  ASSERT_TRUE(IPC::DeserializeReset(IPC::SerializeReset({kClientId}), reset));
+  EXPECT_EQ(reset.clientId, kClientId);
+}
+
+TEST(IpcTest, MessagesWithoutAClientIdMeanClientZero) {
+  IPC::KeyEventPayload key{};
+  key.clientId = 9;
+  ASSERT_TRUE(
+      IPC::DeserializeKeyEvent("1\n65\n97\n0\n0\n0\n0\n0\n0\n0\n0\n", key));
+  EXPECT_EQ(key.clientId, 0u);
+
+  IPC::SelectCandidatePayload selection{0, 9};
+  ASSERT_TRUE(IPC::DeserializeSelectCandidate("2\n4\n", selection));
+  EXPECT_EQ(selection.index, 4);
+  EXPECT_EQ(selection.clientId, 0u);
+
+  IPC::ResetPayload reset{9};
+  ASSERT_TRUE(IPC::DeserializeReset("0\n", reset));
+  EXPECT_EQ(reset.clientId, 0u);
+}

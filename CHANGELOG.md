@@ -5,6 +5,9 @@
 Test build from the `rust` branch.
 
 - Fix keys that were sometimes lost when typing quickly.
+- Switching programs no longer clears what you are typing in the new one, or moves it into the old one.
+- Leaving the punctuation list or number input no longer leaves a space or the `[數字]` label behind.
+- Number pad keys and half-width punctuation are no longer lost when nothing is being composed.
 
 ## 2.0.0-alpha.11
 

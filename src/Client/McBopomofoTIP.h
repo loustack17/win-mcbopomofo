@@ -104,6 +104,7 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   void updateProcessDisabledState_();
   bool isProcessDisabled_() const { return processDisabled_; }
   void resetServerState_();
+  ITfContext* compositionContext_() const;
   bool shouldToggleOpenCloseWithShift_() const;
   bool handleStandaloneShiftKeyDown_(WPARAM wParam,
                                      const BYTE keyboardState[256]);
@@ -113,6 +114,8 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   LONG cRef_;
   ITfThreadMgr* ptim_;
   TfClientId tid_;
+  // Tells the server apart from the other instances it serves.
+  const uint64_t serverClientId_;
 
   DWORD dwThreadMgrEventSinkCookie_;
   DWORD dwThreadFocusSinkCookie_;
@@ -142,7 +145,6 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   mutable bool shiftToggleEnabled_ = true;
   bool processDisabled_ = false;
   bool shiftPreservedKeyRegistered_ = false;
-  std::string hostProcessName_;
 
  public:
   void ToggleOpenClose();
@@ -171,6 +173,7 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
 
   ITfThreadMgr* GetThreadMgr() const { return ptim_; }
   TfClientId GetClientId() const { return tid_; }
+  uint64_t GetServerClientId() const { return serverClientId_; }
 
  private:
   ITfUIElementMgr* pUIElementMgr_ = nullptr;
