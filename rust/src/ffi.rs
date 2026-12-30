@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::annotation::{AnnotationDatabase, AnnotationUse, Annotator};
 use crate::braille::Notation;
 use crate::composed_text::OutputForm;
+use crate::composition_owner::CompositionOwner;
 use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
 use crate::icu::Timestamp;
 use crate::key::{Key, KeyName};
@@ -558,6 +559,48 @@ impl FfiSources {
 
 fn ui_position(position: usize) -> i32 {
     i32::try_from(position).unwrap_or(i32::MAX)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mcb_composition_owner_new() -> *mut CompositionOwner {
+    Box::into_raw(Box::default())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_composition_owner_free(owner: *mut CompositionOwner) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { free_handle(owner) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_composition_owner_is(
+    owner: *const CompositionOwner,
+    client: u64,
+) -> bool {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &*owner }.is(client)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_composition_owner_hand_over(
+    owner: *mut CompositionOwner,
+    client: u64,
+    finished: Utf8Slice,
+) {
+    // SAFETY: The caller upholds the module contract.
+    let (owner, finished) = unsafe { (&mut *owner, finished.as_bytes()) };
+    owner.hand_over(client, &String::from_utf8_lossy(finished));
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_composition_owner_take_text(
+    owner: *mut CompositionOwner,
+    client: u64,
+    receiver: TextReceiver,
+) {
+    // SAFETY: The caller upholds the module contract.
+    let text = unsafe { &mut *owner }.take_text(client);
+    receiver.send(&text);
 }
 
 #[unsafe(no_mangle)]

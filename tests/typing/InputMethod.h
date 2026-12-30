@@ -27,6 +27,8 @@ bool Is32BitTextServiceRegistered();
 
 // What the text service of another program sends and receives.
 McBopomofo::IPC::StateUpdatePayload TypeAsAnotherProgram(char character);
+// Sent when a candidate is clicked in that program.
+McBopomofo::IPC::StateUpdatePayload SelectAsAnotherProgram(int index);
 // Sent when that program loses the focus.
 McBopomofo::IPC::StateUpdatePayload ResetAsAnotherProgram();
 

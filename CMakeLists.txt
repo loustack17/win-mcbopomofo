@@ -143,11 +143,6 @@ target_include_directories(ConfigControlStateTest PRIVATE
 target_link_libraries(ConfigControlStateTest PRIVATE gtest_main user32)
 add_test(NAME ConfigControlStateTest COMMAND ConfigControlStateTest)
 
-add_executable(CompositionOwnerTest tests/CompositionOwnerTest.cpp src/Server/CompositionOwner.cpp)
-target_include_directories(CompositionOwnerTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Server ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
-target_link_libraries(CompositionOwnerTest PRIVATE Common gtest_main)
-add_test(NAME CompositionOwnerTest COMMAND CompositionOwnerTest)
-
 add_executable(PipeTest tests/PipeTest.cpp)
 target_include_directories(PipeTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Common ${CMAKE_SOURCE_DIR}/third_party/OpenCC/deps/googletest-1.15.0/googletest/include)
 target_link_libraries(PipeTest PRIVATE Common gtest_main)

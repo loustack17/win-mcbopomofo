@@ -35,11 +35,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 
 #include "CandidateWindow.h"
-#include "CompositionOwner.h"
 #include "CandidateWindowColors.h"
 #include "InputController.h"
 #include "LanguageModelLoader.h"
@@ -47,6 +47,7 @@
 #include "McBopomofoLM.h"
 #include "NamedPipe.h"
 #include "PathCompat.h"
+#include "RustCore.h"
 #include "Settings.h"
 #include "SettingsApp.h"
 #include "TooltipWindow.h"
@@ -816,22 +817,43 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   FCITX_MCBOPOMOFO_INFO() << "Starting Named Pipe server at " << IPC::PIPE_NAME;
 
-  CompositionOwner owner(
-      ui.currentState,
-      {[&](const IPC::KeyEventPayload& key) {
-         return controller.handleKey(mapIpcKey(key));
-       },
-       [&](int index) { controller.selectCandidate(index); },
-       [&] { controller.reset(); }});
+  std::unique_ptr<void, decltype(&mcb_composition_owner_free)> owner(
+      mcb_composition_owner_new(), &mcb_composition_owner_free);
 
-  auto reply = [&](const CompositionOwner::Reply& answer) {
-    if (answer.updatesPopup) {
-      popupController.SetState(ui.currentState);
-      if (hwndTray) {
-        PostMessageW(hwndTray, WM_SERVER_UI_CHANGED, 0, 0);
-      }
+  auto takeKeptText = [&](uint64_t clientId) {
+    std::string text;
+    mcb_composition_owner_take_text(owner.get(), clientId, AppendTo(text));
+    return text;
+  };
+
+  // A client that takes over does not see what the previous one was composing.
+  auto handOver = [&](uint64_t clientId) {
+    const bool composing = !ui.currentState.composingBuffer.empty() ||
+                           !ui.currentState.candidates.empty();
+    if (!mcb_composition_owner_is(owner.get(), clientId) && composing) {
+      controller.reset();
     }
-    return IPC::SerializeStateUpdate(answer.state);
+    mcb_composition_owner_hand_over(owner.get(), clientId,
+                                    ToSlice(ui.currentState.commitString));
+    ui.currentState.commitString.clear();
+  };
+
+  // Shows the state and sends it, after the text kept for the client.
+  auto reply = [&](uint64_t clientId) {
+    popupController.SetState(ui.currentState);
+    if (hwndTray) {
+      PostMessageW(hwndTray, WM_SERVER_UI_CHANGED, 0, 0);
+    }
+    IPC::StateUpdatePayload state = ui.currentState;
+    state.commitString.insert(0, takeKeptText(clientId));
+    return IPC::SerializeStateUpdate(state);
+  };
+
+  auto replyWithoutTouching = [&](uint64_t clientId) {
+    IPC::StateUpdatePayload state;
+    state.consumed = true;
+    state.commitString = takeKeptText(clientId);
+    return IPC::SerializeStateUpdate(state);
   };
 
   IPC::NamedPipeServer server(IPC::PIPE_NAME, [&](const std::string& req) {
@@ -845,7 +867,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       FCITX_MCBOPOMOFO_INFO()
           << "IPC Recv: VK=" << keyReq.vk << ", ASCII=" << keyReq.ascii
           << ", SHIFT=" << keyReq.shift << ", CTRL=" << keyReq.ctrl;
-      const CompositionOwner::Reply answer = owner.press(keyReq);
+      handOver(keyReq.clientId);
+      ui.currentState.consumed = controller.handleKey(mapIpcKey(keyReq));
       if (keyReq.hasCoords) {
         ServerPopupController::PopupLayout layout;
         layout.showCandidateWindow = !ui.currentState.candidates.empty();
@@ -857,14 +880,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         layout.anchorBottom = keyReq.anchorBottom;
         popupController.SetLayout(layout);
       }
-      return reply(answer);
+      return reply(keyReq.clientId);
     }
 
     IPC::SelectCandidatePayload selReq;
     if (IPC::DeserializeSelectCandidate(req, selReq)) {
       FCITX_MCBOPOMOFO_INFO()
           << "IPC Recv: SELECT_CANDIDATE Index=" << selReq.index;
-      return reply(owner.select(selReq));
+      // Another client has no list of its own to select from.
+      if (!mcb_composition_owner_is(owner.get(), selReq.clientId)) {
+        return replyWithoutTouching(selReq.clientId);
+      }
+      controller.selectCandidate(selReq.index);
+      ui.currentState.consumed = true;
+      return reply(selReq.clientId);
     }
 
     if (IPC::IsReloadSettingsCommand(req)) {
@@ -881,7 +910,12 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     IPC::ResetPayload resetReq;
     if (IPC::DeserializeReset(req, resetReq)) {
       FCITX_MCBOPOMOFO_INFO() << "IPC Recv: RESET";
-      return reply(owner.reset(resetReq));
+      if (!mcb_composition_owner_is(owner.get(), resetReq.clientId)) {
+        return replyWithoutTouching(resetReq.clientId);
+      }
+      controller.reset();
+      ui.currentState.consumed = true;
+      return reply(resetReq.clientId);
     }
 
     if (IPC::IsOpenSettingsCommand(req)) {

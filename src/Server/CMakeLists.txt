@@ -33,7 +33,6 @@ endif()
 add_executable(McBopomofoServer 
     ../Client/Globals.cpp
     CandidateWindow.cpp
-    CompositionOwner.cpp
     main.cpp
     LanguageModelLoader.cpp
     TimestampedPath.cpp

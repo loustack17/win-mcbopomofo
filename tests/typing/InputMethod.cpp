@@ -163,6 +163,11 @@ McBopomofo::IPC::StateUpdatePayload TypeAsAnotherProgram(char character) {
   return AskServer(McBopomofo::IPC::SerializeKeyEvent(key));
 }
 
+McBopomofo::IPC::StateUpdatePayload SelectAsAnotherProgram(int index) {
+  return AskServer(
+      McBopomofo::IPC::SerializeSelectCandidate({index, kAnotherProgram}));
+}
+
 McBopomofo::IPC::StateUpdatePayload ResetAsAnotherProgram() {
   return AskServer(McBopomofo::IPC::SerializeReset({kAnotherProgram}));
 }
