@@ -29,7 +29,9 @@ pub fn load_text(dictionary: &mut Dictionary, file: DictionaryFile, text: &str) 
     };
     // Windows keeps a mapped table, so its directory may be left behind.
     let directory = TemporaryDirectory::new();
-    dictionary.load(file, &directory.write("dictionary.txt", &text));
+    dictionary
+        .load(file, &directory.write("dictionary.txt", &text))
+        .unwrap();
 }
 
 pub fn annotator_of(variants: &Path, pua: &Path) -> Annotator {

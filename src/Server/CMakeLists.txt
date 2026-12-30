@@ -4,10 +4,7 @@ set(ENGINE_DIR ${SERVER_DIR}/Engine)
 
 # Core Engine static library
 add_library(McBopomofoEngine STATIC
-    ${ENGINE_DIR}/McBopomofoLM.cpp
     ${ENGINE_DIR}/UTF8Helper.cpp
-    ${SERVER_DIR}/Log.cpp
-    ${ENGINE_DIR}/VariantAnnotator.cpp
     ${SERVER_DIR}/DictionaryService.cpp
 )
 
@@ -34,8 +31,6 @@ add_executable(McBopomofoServer
     ../Client/Globals.cpp
     CandidateWindow.cpp
     main.cpp
-    LanguageModelLoader.cpp
-    TimestampedPath.cpp
     resource.h
     McBopomofoServer.rc
     CandidateWindowColors.cpp

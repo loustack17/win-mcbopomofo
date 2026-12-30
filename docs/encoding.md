@@ -6,7 +6,7 @@ This document outlines the string encoding standards for Win-McBopomofo and the 
 
 Win-McBopomofo internally uses **UTF-8** for all core logic, data models, and cross-platform compatible components.
 
-- **Engine and Logic**: All classes in the engine (e.g., `McBopomofoLM`) and the primary server controllers (`InputController`, `LanguageModelLoader`) must use `std::string` containing UTF-8 encoded text.
+- **Engine and Logic**: The Rust core takes and returns UTF-8 text, and `InputController` uses `std::string` containing UTF-8 encoded text. Paths cross the C interface as UTF-8 too.
 - **State Payloads**: IPC payloads and state transitions handle strings exclusively in UTF-8.
 - **Data Files**: All runtime data files (language models, phrase lists, configuration files) are stored and read as UTF-8.
 
@@ -34,7 +34,7 @@ Use the functions defined in `src/Common/UTFHelper.h`:
 
 1. **Surgical Conversion**: Convert to UTF-16 as late as possible before calling a Windows API, and convert to UTF-8 as soon as possible after receiving data from Windows.
 2. **No Literal Mixing**: Avoid mixing `L"wide string"` literals in core logic. Use UTF-8 string literals and convert them only if they must interface with a platform API.
-3. **i18n Integration**: When implementing `LocalizedStrings`, the implementation class (e.g., `WinLocalizedStrings`) is responsible for fetching the UTF-16 resource and performing the conversion to UTF-8 before returning the value to the engine.
+3. **i18n Integration**: The strings in `InputController::LocalizedStrings` are fetched as UTF-16 resources and converted to UTF-8 before they are passed on.
 
 ## 4. Summary Table
 

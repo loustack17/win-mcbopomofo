@@ -38,12 +38,8 @@
 
 namespace McBopomofo {
 
-class McBopomofoLM;
-class UserPhraseAdder;
-class VariantAnnotator;
-
-// Connects the input session, which is written in Rust, to the dictionaries,
-// the user's phrases and the UI.
+// Connects the input session, which is written in Rust, to the language data and
+// the UI.
 class InputController {
  public:
   // Templates in which %s and %d stand for what is filled in.
@@ -63,10 +59,8 @@ class InputController {
     std::string excludePrompt;
   };
 
-  InputController(std::shared_ptr<McBopomofoLM> languageModel,
-                  std::shared_ptr<VariantAnnotator> variantAnnotator,
-                  std::shared_ptr<UserPhraseAdder> userPhraseAdder,
-                  UIInterface* ui, const LocalizedStrings& strings);
+  InputController(LanguageDataHandle languageData, UIInterface* ui,
+                  const LocalizedStrings& strings);
   ~InputController() = default;
 
   // Handles a key press and returns true if the key was consumed by the IME.
@@ -108,7 +102,6 @@ class InputController {
   void setCandidateUsagePath(const std::filesystem::path& path);
   void loadDictionaryServices(const std::string& jsonPath);
   void setDataDirectory(const std::filesystem::path& dataDir);
-  void toggleChineseConversion();
 
   // The highlighted candidate, or -1 when there are no candidates.
   int candidateIndex() const;
@@ -121,7 +114,6 @@ class InputController {
   // A copy of McbEffect that outlives the call into the session.
   struct Effect {
     McbEffectKind kind;
-    std::string reading;
     std::string text;
     size_t service;
   };
@@ -139,16 +131,15 @@ class InputController {
     applySettings_();
   }
   void applySettings_();
-  McbSources sources_() const;
   void offerChineseConversion_();
+  static void convertToSimplified_(void* controller, McbUtf8Slice text,
+                                   McbTextReceiver output);
   // Performs what a call into the session asks for, after it has returned.
   void deliver_(const std::function<void(McbEffectReceiver)>& call);
   void perform_(const Effect& effect);
   IPC::StateUpdatePayload buildStateUpdatePayload_() const;
 
-  std::shared_ptr<McBopomofoLM> lm_;
-  std::shared_ptr<VariantAnnotator> variantAnnotator_;
-  std::shared_ptr<UserPhraseAdder> userPhraseAdder_;
+  LanguageDataHandle languageData_;
   UIInterface* ui_;
   std::unique_ptr<void, SessionDeleter> session_;
   DictionaryServices dictionaryServices_;
@@ -159,7 +150,6 @@ class InputController {
   int candidateFontSize_ = 16;
   IPC::CandidateWindowColors candidateWindowColors_;
   bool beepOnError_ = true;
-  bool chineseConversionEnabled_ = false;
 
   std::unique_ptr<opencc::SimpleConverter> openccConverter_;
 };

@@ -9,7 +9,7 @@ Win-McBopomofo provides a lightweight, thread-safe, stream-based logging mechani
 The log file is written to the user's temporary directory.
 
 - **Path**: `%TEMP%\mcbopomofo_server.log`
-- **Resolution**: Uses the Windows API `GetTempPathW()` combined with `mcbopomofo_server.log`.
+- **Resolution**: The temporary directory of the process combined with `mcbopomofo_server.log`. A file that reaches 10 MiB is renamed to `.1`, and up to three such files are kept.
 
 *Note: Since the server runs in the background and is often launched via COM/TSF, writing to the temporary directory ensures that the process always has the necessary write permissions.*
 
@@ -18,19 +18,19 @@ The log file is written to the user's temporary directory.
 Each log entry follows this structure:
 
 ```text
-[<ProcessId>] [<LEVEL>] <Message>
+[<ProcessId>][+<MillisecondsSinceFirstMessage>ms] [<LEVEL>] <Message>
 ```
 
 **Example:**
 
 ```text
-[14820] [INFO] IPC Recv: VK=65, ASCII=97
-[14820] [ERROR] Failed to load language model from data/data.txt
+[14820][+0ms] [INFO] IPC Recv: VK=65, ASCII=97
+[14820][+12ms] [ERROR] Failed to load language model.
 ```
 
 ## 4. Usage
 
-To write logs, include the header `src/Server/Log.h` and use one of the provided macros. The macros return a context object that overrides the `<<` operator, allowing standard C++ stream manipulation.
+In C++, include the header `src/Server/Log.h` and use one of the provided macros. They give a context object that overrides the `<<` operator, allowing standard C++ stream manipulation. The message is only built while logging is on. Rust code uses `log::info` and `log::warn` from `rust/src/log.rs`.
 
 ### Available Macros
 
@@ -61,23 +61,12 @@ if (!fileLoaded) {
 
 ## 5. Controlling Logging State
 
-Logging is enabled by default (`true`). However, it can be dynamically enabled or disabled at runtime to reduce I/O overhead or disk space consumption.
+Logging is off until enabled, by `[Server] LoggingEnabled=1` in `mcbopomofo.ini` or the tray menu. It can be switched at runtime.
 
 The following functions are available in the `McBopomofo` namespace:
 
 - `bool ServerLoggingEnabled()`: Returns the current logging state.
-- `void SetServerLoggingEnabled(bool enabled)`: Sets the logging state (uses `std::atomic_bool` for thread safety).
-
-**Example:**
-
-```cpp
-// Disable logging in release builds to save I/O
-McBopomofo::SetServerLoggingEnabled(false);
-```
-
-### Enabling Logging in the Server
-
-In `src/Server/main.cpp`, logging is typically initialized early in the process lifecycle. If you need to forcefully enable or disable logging for debugging purposes across the entire server instance, you should call `McBopomofo::SetServerLoggingEnabled(true);` right at the beginning of the `wWinMain` or `main` entry point.
+- `void SetServerLoggingEnabled(bool enabled)`: Sets the logging state (thread safe).
 
 ## 6. Tracing Logs in a Terminal
 
@@ -93,6 +82,6 @@ Get-Content -Path $env:TEMP\mcbopomofo_server.log -Wait -Tail 20
 
 ## 7. Implementation Details
 
-- **Header**: `src/Server/Log.h`
-- **Source**: `src/Server/Log.cpp`
-- **Mechanism**: The macro instantiates a temporary `LogMessageContext` object. As data is streamed into it using `operator<<`, it accumulates in an internal `std::ostringstream`. When the full statement completes, the destructor `~LogMessageContext()` is triggered, which opens the file in append mode (`"a"`), writes the formatted string, and closes the file immediately.
+- **Writer**: `rust/src/log.rs`
+- **C++ header**: `src/Server/Log.h`
+- **Mechanism**: The macro instantiates a temporary `LogMessageContext` object, which collects what is streamed into it in a `std::ostringstream`. Its destructor passes the message to Rust, which opens the file in append mode, writes one line and closes the file. A log that cannot be written is ignored.

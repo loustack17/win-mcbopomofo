@@ -7,10 +7,7 @@
 #include <vector>
 
 #include "InputController.h"
-#include "LanguageModelLoader.h"
-#include "McBopomofoLM.h"
 #include "UIInterface.h"
-#include "VariantAnnotator.h"
 #include "WindowsKeyBridge.h"
 
 using namespace McBopomofo;
@@ -42,30 +39,51 @@ InputController::LocalizedStrings TestStrings() {
   return strings;
 }
 
-class RecordingUserPhraseAdder : public UserPhraseAdder {
- public:
-  void addUserPhrase(const std::string_view& reading,
-                     const std::string_view& phrase) override {
-    added = std::string(reading) + " " + std::string(phrase);
-  }
-  void removeUserPhrase(const std::string_view&,
-                        const std::string_view&) override {}
-
-  std::string added;
-};
+std::string Utf8Path(const std::filesystem::path& path) {
+  const auto utf8 = path.u8string();
+  return std::string(utf8.begin(), utf8.end());
+}
 
 class BugReproTest : public ::testing::Test {
  protected:
+  // We don't necessarily need to load a full LM for these state-based bugs,
+  // unless it's needed for the converter.
   void SetUp() override {
-    lm = std::make_shared<McBopomofoLM>();
-    // We don't necessarily need to load a full LM for these state-based bugs,
-    // unless it's needed for the converter.
-
-    phraseAdder = std::make_shared<RecordingUserPhraseAdder>();
+    std::filesystem::remove_all(root_);
+    std::filesystem::create_directories(root_ / "data");
     ui = std::make_unique<MockUI>();
-    controller = std::make_unique<InputController>(lm, nullptr, phraseAdder,
-                                                   ui.get(), TestStrings());
+    open();
+  }
+
+  void TearDown() override {
+    // Windows does not let a mapped file be removed.
+    controller.reset();
+    data.reset();
+    std::filesystem::remove_all(root_);
+  }
+
+  // Loads the files as they are now.
+  void open() {
+    controller.reset();
+    data = OpenLanguageData(Utf8Path(root_ / "data"), Utf8Path(root_ / "user"));
+    controller =
+        std::make_unique<InputController>(data, ui.get(), TestStrings());
     controller->setChineseConversionEnabled(true);
+  }
+
+  void write(const std::string& name, const std::string& content) const {
+    const std::filesystem::path path = root_ / name;
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << content;
+  }
+
+  std::vector<std::string> linesOf(const std::string& name) const {
+    std::ifstream file(root_ / name);
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(file, line);) {
+      lines.push_back(line);
+    }
+    return lines;
   }
 
   bool isEmptyShown() const {
@@ -73,10 +91,13 @@ class BugReproTest : public ::testing::Test {
            ui->lastState.candidates.empty();
   }
 
-  std::shared_ptr<McBopomofoLM> lm;
-  std::shared_ptr<RecordingUserPhraseAdder> phraseAdder;
+  LanguageDataHandle data;
   std::unique_ptr<MockUI> ui;
   std::unique_ptr<InputController> controller;
+
+ private:
+  std::filesystem::path root_ =
+      std::filesystem::temp_directory_path() / "mcbopomofo-bugrepro";
 };
 
 TEST_F(BugReproTest, JumpToBig5State) {
@@ -193,30 +214,13 @@ class DirectPunctuationTest : public BugReproTest {
  protected:
   void SetUp() override {
     BugReproTest::SetUp();
-    std::filesystem::remove_all(directory_);
-    std::filesystem::create_directories(directory_);
-    loadModel();
+    writeModel();
+    reopen();
+  }
+
+  void reopen() {
+    open();
     controller->setChooseCandidateUsingSpace(false);
-  }
-
-  void TearDown() override {
-    // Windows does not let a mapped file be removed.
-    controller.reset();
-    lm.reset();
-    std::filesystem::remove_all(directory_);
-  }
-
-  std::filesystem::path write(const std::string& name,
-                              const std::string& content) const {
-    const std::filesystem::path path = directory_ / name;
-    std::ofstream(path, std::ios::binary) << content;
-    return path;
-  }
-
-  std::string writeUtf8(const std::string& name,
-                        const std::string& content) const {
-    const auto utf8 = write(name, content).u8string();
-    return std::string(utf8.begin(), utf8.end());
   }
 
   void typeNi() {
@@ -233,13 +237,9 @@ class DirectPunctuationTest : public BugReproTest {
   // Shows the annotation that these databases give a composed syllable.
   void useAnnotator(const std::string& variantRows,
                     const std::string& puaRows) {
-    auto annotator = std::make_shared<VariantAnnotator>();
-    ASSERT_TRUE(annotator->loadVariantsFile(
-        write("variants.txt", kSortedHeader + variantRows)));
-    ASSERT_TRUE(
-        annotator->loadPUAFile(write("pua.txt", kSortedHeader + puaRows)));
-    controller = std::make_unique<InputController>(lm, annotator, phraseAdder,
-                                                   ui.get(), TestStrings());
+    write("data/bpmfvs-variants.txt", kSortedHeader + variantRows);
+    write("data/bpmfvs-pua.txt", kSortedHeader + puaRows);
+    reopen();
     controller->setBopomofoFontAnnotationSupportEnabled(true);
   }
 
@@ -256,7 +256,7 @@ class DirectPunctuationTest : public BugReproTest {
       "# format org.openvanilla.mcbopomofo.sorted\n";
 
   // The rows have to be sorted by key.
-  void loadModel() {
+  void writeModel() {
     std::string rows = kSortedHeader + "_half_punctuation_< , -1.0\n";
     for (char letter = 'A'; letter <= 'Z'; ++letter) {
       const std::string reading = "_letter_" + std::string(1, letter);
@@ -266,11 +266,8 @@ class DirectPunctuationTest : public BugReproTest {
     rows += "_punctuation_< ， -1.0\n"
             "ㄋㄧˇ 你 -1.0\n"
             "ㄋㄧˇ 妳 -2.0\n";
-    lm->loadLanguageModel(writeUtf8("model.txt", rows).c_str());
+    write("data/data.txt", rows);
   }
-
-  std::filesystem::path directory_ =
-      std::filesystem::temp_directory_path() / "mcbopomofo-bugrepro";
 };
 
 TEST_F(DirectPunctuationTest,
@@ -470,7 +467,7 @@ TEST_F(DirectPunctuationTest, UnknownCtrlEnterSettingCountsAsDisabled) {
   EXPECT_TRUE(ui->committedString.empty());
 }
 
-TEST_F(DirectPunctuationTest, MarkedPhraseReachesTheUserPhraseAdder) {
+TEST_F(DirectPunctuationTest, MarkedPhraseReachesTheUserPhrases) {
   composeChinese();
   for (char key : std::string("su3")) {
     ASSERT_TRUE(controller->handleKey(Key::asciiKey(key)));
@@ -479,7 +476,9 @@ TEST_F(DirectPunctuationTest, MarkedPhraseReachesTheUserPhraseAdder) {
   ASSERT_TRUE(controller->handleKey(markLeft));
   ASSERT_TRUE(controller->handleKey(markLeft));
   ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
-  EXPECT_EQ(phraseAdder->added, "ㄋㄧˇ-ㄋㄧˇ 你你");
+  EXPECT_EQ(linesOf("user/user.txt"),
+            (std::vector<std::string>{"# McBopomofo User Phrases",
+                                      "你你 ㄋㄧˇ-ㄋㄧˇ"}));
 }
 
 TEST_F(DirectPunctuationTest, CandidateUsageIsSavedUnderANonAsciiPath) {
@@ -498,9 +497,9 @@ TEST_F(DirectPunctuationTest, CandidateUsageIsSavedUnderANonAsciiPath) {
 }
 
 TEST_F(DirectPunctuationTest, UserPhraseWinsAndExcludedPhraseIsNotOffered) {
-  const std::string user = writeUtf8("data.txt", "妮 ㄋㄧˇ\n");
-  const std::string excluded = writeUtf8("exclude-phrases.txt", "妳 ㄋㄧˇ\n");
-  lm->loadUserPhrases(user.c_str(), excluded.c_str());
+  write("user/user.txt", "妮 ㄋㄧˇ\n");
+  write("user/exclude.txt", "妳 ㄋㄧˇ\n");
+  reopen();
   controller->setChooseCandidateUsingSpace(true);
   typeNi();
   EXPECT_EQ(ui->lastState.composingBuffer, "妮");
@@ -509,17 +508,18 @@ TEST_F(DirectPunctuationTest, UserPhraseWinsAndExcludedPhraseIsNotOffered) {
 }
 
 TEST_F(DirectPunctuationTest, LoadedPhraseReplacementApplies) {
-  const std::string replacements =
-      writeUtf8("phrases-replacement.txt", "你 妮\n");
-  lm->loadPhraseReplacementMap(replacements.c_str());
-  lm->setPhraseReplacementEnabled(true);
+  write("user/phrases-replacement.txt", "你 妮\n");
+  mcb_language_data_reload_user_files(data.get());
   typeNi();
   EXPECT_EQ(ui->lastState.composingBuffer, "妮");
 }
 
 TEST_F(DirectPunctuationTest, ExternalConverterConvertsTheCommittedText) {
-  lm->setExternalConverter(
-      [](const std::string& text) { return text + "!"; });
+  const auto exclaim = [](void*, McbUtf8Slice text, McbTextReceiver output) {
+    const std::string converted = ToString(text) + "!";
+    output.receive(output.context, ToSlice(converted));
+  };
+  mcb_language_data_set_converter(data.get(), {exclaim, nullptr});
   typeNi();
   ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
   EXPECT_EQ(ui->committedString, "你!");

@@ -30,11 +30,8 @@
 #include <vector>
 
 #include "Ipc.h"
-#include "LanguageModelLoader.h"
 #include "Log.h"
-#include "McBopomofoLM.h"
 #include "UTFHelper.h"
-#include "VariantAnnotator.h"
 
 namespace McBopomofo {
 
@@ -117,14 +114,10 @@ void LogOpenccFiles(const std::filesystem::path& openccDir) {
 
 }  // namespace
 
-InputController::InputController(
-    std::shared_ptr<McBopomofoLM> languageModel,
-    std::shared_ptr<VariantAnnotator> variantAnnotator,
-    std::shared_ptr<UserPhraseAdder> userPhraseAdder, UIInterface* ui,
-    const LocalizedStrings& strings)
-    : lm_(std::move(languageModel)),
-      variantAnnotator_(std::move(variantAnnotator)),
-      userPhraseAdder_(std::move(userPhraseAdder)),
+InputController::InputController(LanguageDataHandle languageData,
+                                 UIInterface* ui,
+                                 const LocalizedStrings& strings)
+    : languageData_(std::move(languageData)),
       ui_(ui),
       session_(mcb_session_new()) {
   mcb_session_set_messages(
@@ -159,28 +152,30 @@ void InputController::setDataDirectory(const std::filesystem::path& dataDir) {
 }
 
 void InputController::offerChineseConversion_() {
-  if (!lm_) {
-    return;
-  }
-  lm_->setExternalConverter([this](const std::string& input) {
-    if (openccConverter_) {
-      return openccConverter_->Convert(input);
-    }
-    return input;
-  });
-  // We disable it by default. The user will toggle it via the tray menu.
+  mcb_language_data_set_converter(languageData_.get(),
+                                  {&convertToSimplified_, this});
+  // Off until the settings turn it on.
   setChineseConversionEnabled(false);
   FCITX_MCBOPOMOFO_INFO()
       << "Chinese conversion is available; default state is disabled.";
 }
 
-void InputController::toggleChineseConversion() {
-  setChineseConversionEnabled(!chineseConversionEnabled_);
+void InputController::convertToSimplified_(void* controller, McbUtf8Slice text,
+                                           McbTextReceiver output) {
+  auto& self = *static_cast<InputController*>(controller);
+  std::string result = ToString(text);
+  // An exception must not reach Rust; the text then stays unconverted.
+  try {
+    if (self.openccConverter_) {
+      result = self.openccConverter_->Convert(result);
+    }
+  } catch (...) {
+  }
+  output.receive(output.context, ToSlice(result));
 }
 
 void InputController::setChineseConversionEnabled(bool enabled) {
-  chineseConversionEnabled_ = enabled;
-  lm_->setExternalConverterEnabled(enabled);
+  mcb_language_data_set_converter_enabled(languageData_.get(), enabled);
   FCITX_MCBOPOMOFO_INFO() << "Chinese conversion set to: " << enabled;
 }
 
@@ -203,15 +198,15 @@ void InputController::loadDictionaryServices(const std::string& jsonPath) {
 bool InputController::handleKey(const Key& key) {
   bool consumed = false;
   deliver_([&](McbEffectReceiver receiver) {
-    consumed =
-        mcb_session_press(session_.get(), sources_(), ToRustKey(key), receiver);
+    consumed = mcb_session_press(session_.get(), languageData_.get(),
+                                 ToRustKey(key), receiver);
   });
   return consumed;
 }
 
 void InputController::reset() {
   deliver_([&](McbEffectReceiver receiver) {
-    mcb_session_reset(session_.get(), sources_(), receiver);
+    mcb_session_reset(session_.get(), languageData_.get(), receiver);
   });
 }
 
@@ -220,14 +215,9 @@ void InputController::selectCandidate(int index) {
     return;
   }
   deliver_([&](McbEffectReceiver receiver) {
-    mcb_session_select(session_.get(), sources_(), static_cast<size_t>(index),
-                       receiver);
+    mcb_session_select(session_.get(), languageData_.get(),
+                       static_cast<size_t>(index), receiver);
   });
-}
-
-McbSources InputController::sources_() const {
-  return {lm_->dictionary(),
-          variantAnnotator_ != nullptr ? variantAnnotator_->handle() : nullptr};
 }
 
 void InputController::deliver_(
@@ -235,8 +225,7 @@ void InputController::deliver_(
   std::vector<Effect> effects;
   call({[](void* context, McbEffect effect) {
           static_cast<std::vector<Effect>*>(context)->push_back(
-              {effect.kind, ToString(effect.reading), ToString(effect.text),
-               effect.service});
+              {effect.kind, ToString(effect.text), effect.service});
         },
         &effects});
 
@@ -267,12 +256,6 @@ void InputController::perform_(const Effect& effect) {
         MessageBeep(MB_ICONHAND);
       }
       break;
-    case kMcbAddUserPhrase:
-      userPhraseAdder_->addUserPhrase(effect.reading, effect.text);
-      break;
-    case kMcbExcludeUserPhrase:
-      userPhraseAdder_->removeUserPhrase(effect.reading, effect.text);
-      break;
     case kMcbLookUp:
       dictionaryServices_.lookup(effect.text, effect.service);
       break;
@@ -286,7 +269,8 @@ void InputController::applySettings_() {
   settings_.selectionKeys = ToSlice(candidateKeys_);
   settings_.pageSize = static_cast<size_t>(candidateKeysCount_);
   deliver_([&](McbEffectReceiver receiver) {
-    mcb_session_configure(session_.get(), sources_(), settings_, receiver);
+    mcb_session_configure(session_.get(), languageData_.get(), settings_,
+                          receiver);
   });
 }
 

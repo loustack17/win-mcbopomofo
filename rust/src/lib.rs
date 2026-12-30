@@ -17,9 +17,12 @@ mod icu;
 mod input_modes;
 mod key;
 mod keyboard_layout;
+mod language_data;
+mod log;
 mod macros;
 mod messages;
 mod numbers;
+mod phrase_file;
 mod phrase_table;
 mod pinyin;
 mod punctuation;
@@ -33,6 +36,10 @@ mod syllable;
 mod test_language_model;
 #[cfg(test)]
 mod test_support;
+mod user_files;
 mod user_override;
 mod user_phrases;
 mod walk;
+
+/// As Windows text mode writes it.
+const LINE_END: &str = if cfg!(windows) { "\r\n" } else { "\n" };
