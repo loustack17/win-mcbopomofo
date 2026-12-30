@@ -408,10 +408,25 @@ mod tests {
         decode(&Document::parse(content.as_bytes()))
     }
 
+    #[cfg(not(windows))]
+    fn open_to_set_times(path: &Path) -> io::Result<fs::File> {
+        fs::File::open(path)
+    }
+
+    /// Windows opens a directory only with backup semantics.
+    #[cfg(windows)]
+    fn open_to_set_times(path: &Path) -> io::Result<fs::File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::File::options()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+    }
+
     fn set_modified(path: &Path, seconds: u64) {
-        let is_file = path.is_file();
-        let mut options = fs::File::options();
-        let file = options.read(true).write(is_file).open(path).unwrap();
+        let file = open_to_set_times(path).unwrap();
         let moment = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
         file.set_modified(moment).unwrap();
     }
