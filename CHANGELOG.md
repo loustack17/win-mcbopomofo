@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.14
+
+Test build from the `rust` branch.
+
+- Boosting or excluding a phrase now works when the Windows user name has characters outside the system code page.
+- A boosted or excluded phrase now takes effect at once, also when it was only moved from the other list.
+
 ## 2.0.0-alpha.13
 
 Test build from the `rust` branch.

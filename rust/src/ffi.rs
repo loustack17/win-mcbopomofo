@@ -7,16 +7,16 @@
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 
-use crate::annotation::{AnnotationDatabase, Annotator};
 use crate::braille::Notation;
 use crate::composed_text::OutputForm;
 use crate::composition_owner::CompositionOwner;
-use crate::dictionary::{Dictionary, DictionaryFile};
 use crate::icu::Timestamp;
 use crate::key::{Key, KeyName};
 use crate::keyboard_layout::KeyboardLayout;
+use crate::language_data::LanguageData;
+use crate::log::{self, Level};
 use crate::messages::Messages;
-use crate::session::{Effect, SelectionStyle, Session, Sources, View};
+use crate::session::{Effect, SelectionStyle, Session, View};
 use crate::settings::{SelectionAction, SessionSettings, TypingMode};
 
 #[repr(C)]
@@ -108,91 +108,87 @@ impl TextConverter {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn mcb_dictionary_new() -> *mut Dictionary {
-    Box::into_raw(Box::default())
+pub extern "C" fn mcb_log_is_enabled() -> bool {
+    log::is_enabled()
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_free(dictionary: *mut Dictionary) {
-    // SAFETY: The caller upholds the module contract.
-    unsafe { free_handle(dictionary) };
-}
-
-/// An empty path, like a file that cannot be read, unloads the data.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_load_file(
-    dictionary: *mut Dictionary,
-    file: DictionaryFile,
-    path: Utf8Slice,
-) {
-    // SAFETY: The caller upholds the module contract.
-    let (dictionary, path) = unsafe { (&mut *dictionary, path.as_str()) };
-    dictionary.load(file, Path::new(path.unwrap_or_default()));
+pub extern "C" fn mcb_log_set_enabled(enabled: bool) {
+    log::set_enabled(enabled);
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_is_model_loaded(dictionary: *const Dictionary) -> bool {
+pub unsafe extern "C" fn mcb_log_write(level: Level, message: Utf8Slice) {
     // SAFETY: The caller upholds the module contract.
-    unsafe { &*dictionary }.is_model_loaded()
+    log::write(level, unsafe { message.as_bytes() });
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_set_replacement_enabled(
-    dictionary: *mut Dictionary,
-    enabled: bool,
-) {
+pub extern "C" fn mcb_log_path(receiver: TextReceiver) {
+    receiver.send(&log::path().to_string_lossy());
+}
+
+/// An empty user directory keeps no user files.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_language_data_new(
+    data_directory: Utf8Slice,
+    user_directory: Utf8Slice,
+) -> *mut LanguageData {
     // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *dictionary }.replacement_enabled = enabled;
+    let (data_directory, user_directory) =
+        unsafe { (data_directory.as_str(), user_directory.as_str()) };
+    let user_directory = user_directory.filter(|path| !path.is_empty());
+    let data = LanguageData::open(
+        Path::new(data_directory.unwrap_or_default()),
+        user_directory.map(Path::new),
+    );
+    Box::into_raw(Box::new(data))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_is_replacement_enabled(
-    dictionary: *const Dictionary,
-) -> bool {
+pub unsafe extern "C" fn mcb_language_data_free(data: *mut LanguageData) {
     // SAFETY: The caller upholds the module contract.
-    unsafe { &*dictionary }.replacement_enabled
+    unsafe { free_handle(data) };
+}
+
+/// Replaces the model of the data directory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_language_data_load_model(data: *mut LanguageData, path: Utf8Slice) {
+    // SAFETY: The caller upholds the module contract.
+    let (data, path) = unsafe { (&mut *data, path.as_str()) };
+    data.load_model(Path::new(path.unwrap_or_default()));
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_set_converter_enabled(
-    dictionary: *mut Dictionary,
-    enabled: bool,
-) {
+pub unsafe extern "C" fn mcb_language_data_is_model_loaded(data: *const LanguageData) -> bool {
     // SAFETY: The caller upholds the module contract.
-    unsafe { &mut *dictionary }.converter_enabled = enabled;
+    unsafe { &*data }.is_model_loaded()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mcb_language_data_reload_user_files(data: *mut LanguageData) {
+    // SAFETY: The caller upholds the module contract.
+    unsafe { &mut *data }.reload_changed_user_files();
 }
 
 /// The converter is kept and called on the threads that look up words.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_dictionary_set_converter(
-    dictionary: *mut Dictionary,
+pub unsafe extern "C" fn mcb_language_data_set_converter(
+    data: *mut LanguageData,
     converter: TextConverter,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let dictionary = unsafe { &mut *dictionary };
-    dictionary.converter = Some(Box::new(move |text| converter.convert(text)));
+    let data = unsafe { &mut *data };
+    data.set_converter(Box::new(move |text| converter.convert(text)));
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn mcb_annotator_new() -> *mut Annotator {
-    Box::into_raw(Box::default())
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_annotator_free(annotator: *mut Annotator) {
+pub unsafe extern "C" fn mcb_language_data_set_converter_enabled(
+    data: *mut LanguageData,
+    enabled: bool,
+) {
     // SAFETY: The caller upholds the module contract.
-    unsafe { free_handle(annotator) };
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn mcb_annotator_load_file(
-    annotator: *mut Annotator,
-    database: AnnotationDatabase,
-    path: Utf8Slice,
-) -> bool {
-    // SAFETY: The caller upholds the module contract.
-    let (annotator, path) = unsafe { (&mut *annotator, path.as_str()) };
-    path.is_some_and(|path| annotator.load(database, Path::new(path)))
+    unsafe { &mut *data }.set_converter_enabled(enabled);
 }
 
 /// C++ keys are `char`, whose signedness depends on the target.
@@ -329,8 +325,6 @@ pub enum FfiEffectKind {
     Redraw,
     Commit,
     Beep,
-    AddUserPhrase,
-    ExcludeUserPhrase,
     LookUp,
     UsageNotSaved,
 }
@@ -340,35 +334,29 @@ pub enum FfiEffectKind {
 #[derive(Clone, Copy, Debug)]
 pub struct FfiEffect {
     kind: FfiEffectKind,
-    reading: Utf8Slice,
-    /// The committed text or the phrase.
+    /// The committed text or the phrase to look up.
     text: Utf8Slice,
     service: usize,
 }
 
-impl From<&Effect> for FfiEffect {
-    /// Borrows the texts of the effect.
-    fn from(effect: &Effect) -> Self {
-        let (kind, reading, text, service) = match effect {
-            Effect::ClearUi => (FfiEffectKind::ClearUi, "", "", 0),
-            Effect::Redraw => (FfiEffectKind::Redraw, "", "", 0),
-            Effect::Commit(text) => (FfiEffectKind::Commit, "", &**text, 0),
-            Effect::Beep => (FfiEffectKind::Beep, "", "", 0),
-            Effect::AddUserPhrase { reading, phrase } => {
-                (FfiEffectKind::AddUserPhrase, &**reading, &**phrase, 0)
-            }
-            Effect::ExcludeUserPhrase { reading, phrase } => {
-                (FfiEffectKind::ExcludeUserPhrase, &**reading, &**phrase, 0)
-            }
-            Effect::LookUp { service, phrase } => (FfiEffectKind::LookUp, "", &**phrase, *service),
-            Effect::UsageNotSaved => (FfiEffectKind::UsageNotSaved, "", "", 0),
+impl FfiEffect {
+    /// Borrows the texts of the effect. None for the edits of user phrases,
+    /// which are not for C++.
+    fn new(effect: &Effect) -> Option<Self> {
+        let (kind, text, service) = match effect {
+            Effect::ClearUi => (FfiEffectKind::ClearUi, "", 0),
+            Effect::Redraw => (FfiEffectKind::Redraw, "", 0),
+            Effect::Commit(text) => (FfiEffectKind::Commit, &**text, 0),
+            Effect::Beep => (FfiEffectKind::Beep, "", 0),
+            Effect::AddUserPhrase { .. } | Effect::ExcludeUserPhrase { .. } => return None,
+            Effect::LookUp { service, phrase } => (FfiEffectKind::LookUp, &**phrase, *service),
+            Effect::UsageNotSaved => (FfiEffectKind::UsageNotSaved, "", 0),
         };
-        Self {
+        Some(Self {
             kind,
-            reading: Utf8Slice::new(reading),
             text: Utf8Slice::new(text),
             service,
-        }
+        })
     }
 }
 
@@ -382,9 +370,9 @@ pub struct EffectReceiver {
 impl EffectReceiver {
     /// Called only once the session is no longer borrowed.
     fn send_all(self, effects: &[Effect]) {
-        for effect in effects {
+        for effect in effects.iter().filter_map(FfiEffect::new) {
             // SAFETY: Only C callers bound by the module contract build receivers.
-            unsafe { (self.receive)(self.context, effect.into()) };
+            unsafe { (self.receive)(self.context, effect) };
         }
     }
 }
@@ -430,27 +418,6 @@ impl FfiView {
 pub struct ViewReceiver {
     receive: unsafe extern "C" fn(context: *mut c_void, view: FfiView),
     context: *mut c_void,
-}
-
-/// What a session call reads. `annotator` may be null.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct FfiSources {
-    dictionary: *const Dictionary,
-    annotator: *const Annotator,
-}
-
-impl FfiSources {
-    unsafe fn read<'a>(self) -> Sources<'a> {
-        // SAFETY: The caller upholds the module contract.
-        unsafe {
-            Sources {
-                dictionary: &*self.dictionary,
-                annotator: self.annotator.as_ref(),
-                now: Timestamp::now(),
-            }
-        }
-    }
 }
 
 fn ui_position(position: usize) -> i32 {
@@ -513,12 +480,16 @@ pub unsafe extern "C" fn mcb_session_free(session: *mut Session) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_configure(
     session: *mut Session,
-    sources: FfiSources,
+    data: *mut LanguageData,
     settings: FfiSettings,
     receiver: EffectReceiver,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let effects = unsafe { (*session).configure(sources.read(), session_settings(settings)) };
+    let data = unsafe { &mut *data };
+    // SAFETY: The caller upholds the module contract.
+    let effects =
+        unsafe { (*session).configure(data.sources(Timestamp::now()), session_settings(settings)) };
+    data.carry_out_phrase_edits(&effects);
     receiver.send_all(&effects);
 }
 
@@ -570,12 +541,16 @@ pub unsafe extern "C" fn mcb_session_set_usage_path(session: *mut Session, path:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_press(
     session: *mut Session,
-    sources: FfiSources,
+    data: *mut LanguageData,
     key: FfiKey,
     receiver: EffectReceiver,
 ) -> bool {
     // SAFETY: The caller upholds the module contract.
-    let (consumed, effects) = unsafe { (*session).press(sources.read(), key.into()) };
+    let data = unsafe { &mut *data };
+    // SAFETY: The caller upholds the module contract.
+    let (consumed, effects) =
+        unsafe { (*session).press(data.sources(Timestamp::now()), key.into()) };
+    data.carry_out_phrase_edits(&effects);
     receiver.send_all(&effects);
     consumed
 }
@@ -583,23 +558,29 @@ pub unsafe extern "C" fn mcb_session_press(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_select(
     session: *mut Session,
-    sources: FfiSources,
+    data: *mut LanguageData,
     index: usize,
     receiver: EffectReceiver,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let effects = unsafe { (*session).select(sources.read(), index) };
+    let data = unsafe { &mut *data };
+    // SAFETY: The caller upholds the module contract.
+    let effects = unsafe { (*session).select(data.sources(Timestamp::now()), index) };
+    data.carry_out_phrase_edits(&effects);
     receiver.send_all(&effects);
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_reset(
     session: *mut Session,
-    sources: FfiSources,
+    data: *mut LanguageData,
     receiver: EffectReceiver,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let effects = unsafe { (*session).reset(sources.read()) };
+    let data = unsafe { &mut *data };
+    // SAFETY: The caller upholds the module contract.
+    let effects = unsafe { (*session).reset(data.sources(Timestamp::now())) };
+    data.carry_out_phrase_edits(&effects);
     receiver.send_all(&effects);
 }
 

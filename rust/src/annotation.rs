@@ -9,8 +9,6 @@ use crate::phrase_table::{PhraseTable, after_key};
 const UNANNOTATED: &str = "na";
 
 #[derive(Clone, Copy, Debug)]
-#[repr(C)]
-#[allow(dead_code, reason = "C++ names the variants")]
 pub enum AnnotationDatabase {
     PuaBlocks,
     Variants,

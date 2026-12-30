@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,33 +48,28 @@ struct McbTextConverter {
   void* context;
 };
 
-enum McbDictionaryData {
-  kMcbModel,
-  kMcbAssociatedPhrases,
-  kMcbUserPhrases,
-  kMcbExcludedPhrases,
-  kMcbReplacements,
+enum McbLogLevel {
+  kMcbLogError,
+  kMcbLogInfo,
+  kMcbLogWarn,
+  kMcbLogDebug,
 };
 
-void* mcb_dictionary_new();
-void mcb_dictionary_free(void* dictionary);
-void mcb_dictionary_load_file(void* dictionary, McbDictionaryData data,
-                              McbUtf8Slice path);
-bool mcb_dictionary_is_model_loaded(const void* dictionary);
-void mcb_dictionary_set_replacement_enabled(void* dictionary, bool enabled);
-bool mcb_dictionary_is_replacement_enabled(const void* dictionary);
-void mcb_dictionary_set_converter_enabled(void* dictionary, bool enabled);
-void mcb_dictionary_set_converter(void* dictionary, McbTextConverter converter);
+bool mcb_log_is_enabled();
+void mcb_log_set_enabled(bool enabled);
+void mcb_log_write(McbLogLevel level, McbUtf8Slice message);
+void mcb_log_path(McbTextReceiver receiver);
 
-enum McbAnnotationDatabase {
-  kMcbPuaDatabase,
-  kMcbVariantsDatabase,
-};
-
-void* mcb_annotator_new();
-void mcb_annotator_free(void* annotator);
-bool mcb_annotator_load_file(void* annotator, McbAnnotationDatabase database,
-                             McbUtf8Slice path);
+// The dictionaries of the data directory together with the user's files. An
+// empty user directory keeps no user files.
+void* mcb_language_data_new(McbUtf8Slice dataDirectory,
+                            McbUtf8Slice userDirectory);
+void mcb_language_data_free(void* data);
+void mcb_language_data_load_model(void* data, McbUtf8Slice path);
+bool mcb_language_data_is_model_loaded(const void* data);
+void mcb_language_data_reload_user_files(void* data);
+void mcb_language_data_set_converter(void* data, McbTextConverter converter);
+void mcb_language_data_set_converter_enabled(void* data, bool enabled);
 
 enum McbKeyboardLayout {
   kMcbLayoutStandard,
@@ -166,8 +162,6 @@ enum McbEffectKind {
   kMcbRedraw,
   kMcbCommit,
   kMcbBeep,
-  kMcbAddUserPhrase,
-  kMcbExcludeUserPhrase,
   kMcbLookUp,
   kMcbUsageNotSaved,
 };
@@ -175,8 +169,7 @@ enum McbEffectKind {
 // The fields that a kind does not use are empty.
 struct McbEffect {
   McbEffectKind kind;
-  McbUtf8Slice reading;
-  McbUtf8Slice text;  // The committed text or the phrase.
+  McbUtf8Slice text;  // The committed text or the phrase to look up.
   size_t service;
 };
 
@@ -209,16 +202,11 @@ struct McbViewReceiver {
   void* context;
 };
 
-// What a session call reads. The annotator may be null.
-struct McbSources {
-  const void* dictionary;
-  const void* annotator;
-};
-
-// One input session: the composition, the settings and what is on screen.
+// One input session: the composition, the settings and what is on screen. The
+// calls that take the language data may edit the user's phrases.
 void* mcb_session_new();
 void mcb_session_free(void* session);
-void mcb_session_configure(void* session, McbSources sources,
+void mcb_session_configure(void* session, void* data,
                            McbSettings settings, McbEffectReceiver receiver);
 void mcb_session_set_messages(void* session, McbMessages messages);
 // The names of the dictionaries a phrase can be looked up in.
@@ -227,11 +215,11 @@ void mcb_session_set_services(void* session, const McbUtf8Slice* names,
 // An empty path keeps the usage counts in memory only.
 void mcb_session_set_usage_path(void* session, McbUtf8Slice path);
 // Returns whether the key was consumed.
-bool mcb_session_press(void* session, McbSources sources, McbKey key,
+bool mcb_session_press(void* session, void* data, McbKey key,
                        McbEffectReceiver receiver);
-void mcb_session_select(void* session, McbSources sources, size_t index,
+void mcb_session_select(void* session, void* data, size_t index,
                         McbEffectReceiver receiver);
-void mcb_session_reset(void* session, McbSources sources,
+void mcb_session_reset(void* session, void* data,
                        McbEffectReceiver receiver);
 // candidates receives one call for each candidate.
 void mcb_session_view(const void* session, McbViewReceiver receiver,
@@ -274,6 +262,15 @@ inline McbTextReceiver AppendTo(std::vector<std::string>& output) {
                 text.data, text.length);
           },
           &output};
+}
+
+using LanguageDataHandle = std::shared_ptr<void>;
+
+inline LanguageDataHandle OpenLanguageData(const std::string& dataDirectory,
+                                           const std::string& userDirectory) {
+  return {
+      mcb_language_data_new(ToSlice(dataDirectory), ToSlice(userDirectory)),
+      &mcb_language_data_free};
 }
 
 }  // namespace McBopomofo

@@ -42,9 +42,7 @@
 #include "CandidateWindow.h"
 #include "CandidateWindowColors.h"
 #include "InputController.h"
-#include "LanguageModelLoader.h"
 #include "Log.h"
-#include "McBopomofoLM.h"
 #include "NamedPipe.h"
 #include "PathCompat.h"
 #include "RustCore.h"
@@ -54,7 +52,6 @@
 #include "UIInterface.h"
 #include "UTF8Helper.h"
 #include "UTFHelper.h"
-#include "VariantAnnotator.h"
 #include "WindowsKeyBridge.h"
 #include "resource.h"
 
@@ -71,7 +68,6 @@ using namespace McBopomofo;
 
 constexpr const wchar_t* kServerSingleInstanceMutexName =
     L"Local\\WinMcBopomofoServerSingleInstance";
-InputController* g_Controller = nullptr;
 bool g_RestartRequested = false;
 std::function<void()> g_ReloadSettingsCallback;
 std::function<void(bool)> g_SaveServerLoggingEnabledCallback;
@@ -455,18 +451,6 @@ class ServerUI : public UIInterface {
   }
 };
 
-class WinLocalizedStrings
-    : public McBopomofo::LanguageModelLoader::LocalizedStrings {
- public:
-  // LanguageModelLoader::LocalizedStrings
-  std::string userPhraseFileHeader() override {
-    return "# McBopomofo User Phrases\n";
-  }
-  std::string excludedPhraseFileHeader() override {
-    return "# McBopomofo Excluded Phrases\n";
-  }
-};
-
 static std::string LoadLocalizedString(UINT id) {
   return Utf16ToUtf8(LoadLocalizedStringW(GetModuleHandle(NULL), id));
 }
@@ -571,7 +555,6 @@ class ServerFileReloader {
 #define IDM_OPEN_USER_PHRASES 1004
 #define IDM_OPEN_EXCLUDED_PHRASES 1005
 #define IDM_OPEN_USER_DIR 1006
-#define IDM_TOGGLE_CONVERSION 1007
 #define IDM_OPEN_LOG_FOLDER 1008
 #define IDM_TOGGLE_LOGGING 1009
 #define IDM_TRACE_LOG 1010
@@ -665,10 +648,6 @@ static LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       PostQuitMessage(0);
     } else if (LOWORD(wParam) == IDM_SETTINGS) {
       OpenSettingsApp();
-    } else if (LOWORD(wParam) == IDM_TOGGLE_CONVERSION) {
-      if (g_Controller) {
-        g_Controller->toggleChineseConversion();
-      }
     } else if (LOWORD(wParam) == IDM_OPEN_USER_PHRASES) {
       std::string path = fcitx5_compat::userDirectory() + "/user.txt";
       ShellExecuteW(NULL, L"open", Utf8ToUtf16(path).c_str(), NULL, NULL,
@@ -726,22 +705,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   GetModuleFileNameW(NULL, szExePath, MAX_PATH);
   std::filesystem::path exeDir = std::filesystem::path(szExePath).parent_path();
 
-  auto loader = std::make_shared<LanguageModelLoader>(
-      std::make_unique<WinLocalizedStrings>());
-
-  auto lm = loader->getLM();
-  auto variantAnnotator = loader->getVariantAnnotator();
+  std::filesystem::path dataDir = exeDir / "data";
+  if (!std::filesystem::exists(dataDir) && std::filesystem::exists("data")) {
+    dataDir = std::filesystem::absolute("data");
+  }
+  const std::string userDir = fcitx5_compat::userDirectory();
+  const LanguageDataHandle languageData =
+      OpenLanguageData(Utf16ToUtf8(dataDir.wstring()), userDir);
 
   int argc = 0;
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv != nullptr && argc >= 2) {
     std::string dataPath = Utf16ToUtf8(argv[1]);
     LogDataFileStatus("Language model data file (custom override)", dataPath);
-    lm->loadLanguageModel(dataPath.c_str());
+    mcb_language_data_load_model(languageData.get(), ToSlice(dataPath));
   }
   LocalFree(argv);
 
-  if (!lm->isDataModelLoaded()) {
+  if (!mcb_language_data_is_model_loaded(languageData.get())) {
     FCITX_MCBOPOMOFO_ERROR() << "Failed to load language model.";
     if (hSingleInstanceMutex) {
       ReleaseMutex(hSingleInstanceMutex);
@@ -756,17 +737,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   ServerUI ui;
   ServerPopupController popupController;
   g_ServerPopupController = &popupController;
-  InputController controller(lm, variantAnnotator, loader, &ui,
-                             LoadInputStrings());
-  if (!loader->userDataPath().empty()) {
+  InputController controller(languageData, &ui, LoadInputStrings());
+  if (!userDir.empty()) {
     controller.setCandidateUsagePath(
-        std::filesystem::path(Utf8ToUtf16(loader->userDataPath())) /
-        "candidate-usage.txt");
+        std::filesystem::path(Utf8ToUtf16(userDir)) / "candidate-usage.txt");
   }
   controller.loadDictionaryServices(dictionaryServiceJsonPath);
   FCITX_MCBOPOMOFO_INFO() << "Dictionary service load attempted from: "
                           << dictionaryServiceJsonPath;
-  g_Controller = &controller;
 
   controller.setDataDirectory(exeDir / "data");
 
@@ -775,7 +753,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   controller.setCandidateWindowColors(ReadCandidateWindowColors());
   std::mutex reloadMutex;
 
-  std::string userDir = fcitx5_compat::userDirectory();
   std::filesystem::path disabledAppsPath = DisabledAppsPath(userDir);
   EnsureDisabledAppsFile(disabledAppsPath);
   HWND hwndTray = nullptr;
@@ -811,7 +788,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       },
       [&]() {
         std::lock_guard<std::mutex> lock(reloadMutex);
-        loader->reloadUserModelsIfNeeded();
+        mcb_language_data_reload_user_files(languageData.get());
       });
   fileReloader.LogWatchedFiles();
 

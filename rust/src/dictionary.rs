@@ -62,8 +62,6 @@ struct StoredUnigram<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-#[repr(C)]
-#[allow(dead_code, reason = "C++ names the variants")]
 pub enum DictionaryFile {
     Model,
     AssociatedPhrases,
@@ -72,7 +70,7 @@ pub enum DictionaryFile {
     Replacements,
 }
 
-type Converter = Box<dyn Fn(&str) -> String>;
+pub type Converter = Box<dyn Fn(&str) -> String>;
 
 #[derive(Default)]
 pub struct Dictionary {
@@ -112,6 +110,10 @@ impl Dictionary {
 
     pub fn is_model_loaded(&self) -> bool {
         self.model.is_some()
+    }
+
+    pub fn has_associated_phrases(&self) -> bool {
+        self.associated_phrases.is_some()
     }
 
     pub fn unigrams(&self, reading: &str, now: Timestamp) -> Vec<Unigram> {

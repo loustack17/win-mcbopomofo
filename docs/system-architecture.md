@@ -30,14 +30,16 @@ Main responsibilities:
 - Forward the `IPC::StateUpdatePayload` that `InputController` builds.
 - Own and render the custom `CandidateWindow` and `TooltipWindow` HWNDs.
 
-The Server itself can be divided into two layers:
+The Server itself can be divided into three layers:
 
 - `Session` (Rust, `rust/src/session.rs`)
   The input method logic: composing, candidate and menu keys, highlight and page, punctuation, special modes, and state transitions. It returns what has to happen outside of it as a list of effects.
+- `LanguageData` (Rust, `rust/src/language_data.rs`)
+  Owns the dictionary, the Bopomofo font annotation databases and the user files. It loads them from the data and user directories, reloads user files that change, and carries out the session's requests to add or exclude a phrase. The server log is also written in Rust (`rust/src/log.rs`).
 - `InputController`
   The C++ layer around the session, responsible for:
     - Passing keys, clicks, resets and settings to the session.
-    - Performing its effects after the call has returned: committing, beeping, adding or excluding user phrases, and opening dictionary services.
+    - Performing its effects after the call has returned: committing, beeping and opening dictionary services.
     - Converting the session's view into `IPC::StateUpdatePayload`.
     - OpenCC set-up and the candidate window settings.
 
@@ -115,7 +117,8 @@ The pipeline for one event is:
 ```text
 InputController::handleKey(key)
     -> Session::press(key): old state -> new state, plus effects
-    -> InputController performs the effects in order
+    -> LanguageData performs the user phrase edits
+    -> InputController performs the other effects in order
     -> InputController::buildStateUpdatePayload() from Session::view()
     -> Client TSF composition and UI update
 ```
@@ -150,7 +153,7 @@ process.
 
 The Server also observes runtime data stored on the file system. When the
 configuration file or user phrase data changes, the Server reloads the affected
-data and applies it to the active input controller and language model.
+data and applies it to the active input controller and language data.
 
 This allows changes made outside the immediate key event path, such as saving
 settings from `ConfigApp` or updating user phrase files, to become visible to the
