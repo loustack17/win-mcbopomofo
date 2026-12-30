@@ -15,10 +15,17 @@ on:
 permissions:
   contents: read
 
+# Only pull request runs share a group: even without cancellation, a group
+# drops an older pending run.
+concurrency:
+  group: fork-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     if: github.ref == 'refs/heads/master' || (github.event_name == 'pull_request' && github.base_ref == 'master')
     runs-on: windows-latest
+    timeout-minutes: 40
     outputs:
       version: ${{ steps.version.outputs.version }}
 
@@ -39,16 +46,10 @@ jobs:
           "version=$($metadata.version)" >> $env:GITHUB_OUTPUT
 
       - name: Build
-        run: cmake --build build --config Debug
+        run: cmake --build build --config Debug --parallel --target Tests
 
-      - name: Install OpenCppCoverage
-        run: |
-          choco install opencppcoverage -y
-          echo "C:\Program Files\OpenCppCoverage" >> $env:GITHUB_PATH
-
-      - name: Run Tests with Code Coverage
-        run: |
-          OpenCppCoverage.exe --sources src --export_type cobertura:coverage.xml --cover_children -- ctest.exe --test-dir build -C Debug --output-on-failure
+      - name: Run Tests
+        run: ctest --test-dir build -C Debug --output-on-failure
 
       - name: Install WiX Toolset
         run: |
