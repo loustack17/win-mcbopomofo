@@ -1261,11 +1261,10 @@ void McBopomofoTIP::updateProcessDisabledState_() {
 
 bool McBopomofoTIP::shouldToggleOpenCloseWithShift_() const {
   const ULONGLONG now = GetTickCount64();
-  if (shiftSettingsRefreshTick_ != 0 &&
-      now - shiftSettingsRefreshTick_ < 1000) {
+  if (!shiftSettingInterval_.isOver(now)) {
     return shiftToggleEnabled_;
   }
-  shiftSettingsRefreshTick_ = now;
+  shiftSettingInterval_.restart(now);
   McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
   std::string response;
   if (!pipe.Call(McBopomofo::IPC::SerializeGetSettings(), response)) {
@@ -1282,6 +1281,39 @@ bool McBopomofoTIP::shouldToggleOpenCloseWithShift_() const {
 
   shiftToggleEnabled_ = payload.shiftToggleOpenClose;
   return shiftToggleEnabled_;
+}
+
+McBopomofo::IPC::LanguageBarSettingsPayload
+McBopomofoTIP::LanguageBarSettings() {
+  return languageBarInterval_.isOver(GetTickCount64())
+             ? FetchLanguageBarSettings()
+             : languageBarSettings_;
+}
+
+McBopomofo::IPC::LanguageBarSettingsPayload
+McBopomofoTIP::FetchLanguageBarSettings() {
+  requestLanguageBarSettings_(
+      McBopomofo::IPC::SerializeGetLanguageBarSettings());
+  return languageBarSettings_;
+}
+
+void McBopomofoTIP::ToggleSetting(McBopomofo::IPC::ToggledSetting setting) {
+  requestLanguageBarSettings_(
+      McBopomofo::IPC::SerializeToggleSetting({setting}));
+  RefreshLangBar();
+}
+
+// A failed request keeps the last values, and counts as asked so that a missing
+// server is not asked in a loop.
+void McBopomofoTIP::requestLanguageBarSettings_(const std::string& request) {
+  languageBarInterval_.restart(GetTickCount64());
+  McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
+  std::string response;
+  McBopomofo::IPC::LanguageBarSettingsPayload payload;
+  if (pipe.Call(request, response) &&
+      McBopomofo::IPC::DeserializeLanguageBarSettings(response, payload)) {
+    languageBarSettings_ = payload;
+  }
 }
 
 bool McBopomofoTIP::handleStandaloneShiftKeyDown_(

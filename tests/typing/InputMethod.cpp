@@ -1,6 +1,8 @@
 #include "InputMethod.h"
 
 #include <msctf.h>
+// Needs msctf.h.
+#include <ctfutb.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
 #include <windows.h>
@@ -28,6 +30,8 @@ constexpr GUID kProfile = {0xa3668853,
                            {0xa9, 0x51, 0xde, 0x1c, 0x8b, 0x4c, 0xa, 0x29}};
 constexpr LANGID kTraditionalChinese = 0x0404;
 constexpr wchar_t kServerName[] = L"McBopomofoServer_x64.exe";
+// CMD_TOGGLE_SETTING of half-width punctuation, spelled as it travels.
+constexpr char kToggleHalfWidthPunctuation[] = "9\n1\n";
 // No process and thread id combine to this.
 constexpr uint64_t kAnotherProgram = 1;
 
@@ -70,6 +74,17 @@ std::filesystem::path UserDirectory() {
       std::filesystem::path(roaming) / L"WinMcBopomofo";
   CoTaskMemFree(roaming);
   return directory;
+}
+
+ITfLangBarItemMgr* OpenLanguageBar() {
+  using Create = HRESULT(WINAPI*)(ITfLangBarItemMgr**);
+  static const auto create = reinterpret_cast<Create>(reinterpret_cast<void*>(
+      GetProcAddress(LoadLibraryW(L"msctf.dll"), "TF_CreateLangBarItemMgr")));
+  ITfLangBarItemMgr* languageBar = nullptr;
+  if (!create || FAILED(create(&languageBar))) {
+    throw Failure("cannot reach the language bar");
+  }
+  return languageBar;
 }
 
 void RequireServerListening() {
@@ -170,6 +185,55 @@ McBopomofo::IPC::StateUpdatePayload SelectAsAnotherProgram(int index) {
 
 McBopomofo::IPC::StateUpdatePayload ResetAsAnotherProgram() {
   return AskServer(McBopomofo::IPC::SerializeReset({kAnotherProgram}));
+}
+
+void ToggleHalfWidthPunctuationAsAnotherProgram() {
+  McBopomofo::IPC::NamedPipeClient client(McBopomofo::IPC::PIPE_NAME);
+  std::string reply;
+  if (!client.Call(kToggleHalfWidthPunctuation, reply)) {
+    throw Failure("the server did not answer");
+  }
+}
+
+std::vector<std::string> SettingsFileLines() {
+  std::ifstream file(UserDirectory() / L"mcbopomofo.ini");
+  std::vector<std::string> lines;
+  for (std::string line; std::getline(file, line);) lines.push_back(line);
+  return lines;
+}
+
+LanguageBarButton::LanguageBarButton(const GUID& item) {
+  ITfLangBarItemMgr* languageBar = OpenLanguageBar();
+  // The text service adds its items when it starts on this thread.
+  const bool found = WaitUntil([&] {
+    ITfLangBarItem* added = nullptr;
+    if (languageBar->GetItem(item, &added) != S_OK || !added) return false;
+    added->QueryInterface(IID_PPV_ARGS(&button_));
+    added->Release();
+    return button_ != nullptr;
+  });
+  languageBar->Release();
+  if (!found) {
+    throw Failure("the language bar button is not on this thread");
+  }
+}
+
+LanguageBarButton::~LanguageBarButton() { button_->Release(); }
+
+std::wstring LanguageBarButton::Label() {
+  BSTR text = nullptr;
+  if (FAILED(button_->GetText(&text)) || !text) {
+    throw Failure("the language bar button has no label");
+  }
+  const std::wstring label = text;
+  SysFreeString(text);
+  return label;
+}
+
+void LanguageBarButton::SelectMenuItem(UINT id) {
+  if (FAILED(button_->OnMenuSelect(id))) {
+    throw Failure("the language bar menu item failed");
+  }
 }
 
 ServerTraffic::ServerTraffic()

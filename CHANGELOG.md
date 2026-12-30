@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-alpha.16
+
+Test build from the `rust` branch.
+
+- The language bar now leaves the settings file to the background server, so its buttons and menu also work when the Windows user name has characters other than ASCII, and in Store apps that see their own copy of the settings folder.
+
 ## 2.0.0-alpha.15
 
 Test build from the `rust` branch.

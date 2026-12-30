@@ -66,6 +66,9 @@ enum class Command : int {
     CMD_OPEN_SETTINGS = 4,      // Open configuration app
     CMD_GET_SETTINGS = 5,       // Get settings needed by the Client
     CMD_CLIENT_LOG = 6,         // Relay Client-side log message
+    CMD_IS_PROCESS_DISABLED = 7, // Ask whether the host program is disabled
+    CMD_GET_LANGUAGE_BAR_SETTINGS = 8, // Get the settings the language bar shows
+    CMD_TOGGLE_SETTING = 9,     // Switch one of those settings
 };
 ```
 
@@ -394,9 +397,85 @@ See [StateUpdate Format](#stateupdate-format)
 
 ---
 
+### 8. CMD_GET_LANGUAGE_BAR_SETTINGS (8) - Get Language Bar Settings
+
+**Purpose**: Requests the settings that the language bar shows. Only the Server reads and writes the settings file for the language bar.
+
+**Trigger Scenarios**:
+
+- The language bar draws a button label and the values it keeps are older than a second.
+- The language bar builds a menu.
+
+**Request Format**:
+
+```
+8
+```
+
+**Response Format** (also answers `CMD_TOGGLE_SETTING`):
+
+```
+<ASSOCIATED_PHRASES>
+<HALF_WIDTH_PUNCTUATION>
+<CHINESE_CONVERSION>
+<FONT_ANNOTATION>
+```
+
+| Field | Type | Description |
+|------|------|------|
+| ASSOCIATED_PHRASES | bool (0/1) | Whether associated phrases are offered |
+| HALF_WIDTH_PUNCTUATION | bool (0/1) | Whether punctuation is half-width |
+| CHINESE_CONVERSION | bool (0/1) | Whether output is Simplified Chinese |
+| FONT_ANNOTATION | bool (0/1) | Whether Bopomofo font annotation is supported |
+
+**Server Behavior**:
+
+1. Returns the settings in effect as a `LanguageBarSettingsPayload`.
+
+---
+
+### 9. CMD_TOGGLE_SETTING (9) - Toggle a Setting
+
+**Purpose**: Switches one setting on or off.
+
+**Trigger Scenarios**:
+
+- User switches a setting from the language bar.
+
+**Request Format**:
+
+```
+9
+<SETTING>
+```
+
+| Field | Type | Description |
+|------|------|------|
+| SETTING | ToggledSetting (int) | The setting to switch |
+
+```cpp
+enum class ToggledSetting : int {
+    kAssociatedPhrases = 0,
+    kHalfWidthPunctuation = 1,
+    kChineseConversion = 2,
+    kFontAnnotation = 3,
+};
+```
+
+**Response Format**:
+See [CMD_GET_LANGUAGE_BAR_SETTINGS](#8-cmd_get_language_bar_settings-8---get-language-bar-settings)
+
+**Server Behavior**:
+
+1. Reads the settings file and switches the one value on top of it. If the file cannot be read, nothing changes.
+2. Saves the file and applies the settings.
+3. Returns the settings in effect.
+
+---
+
 ## Response: StateUpdate Format
 
-Most commands return a **StateUpdate**, describing the current input state. `CMD_GET_SETTINGS` and `CMD_CLIENT_LOG` return their own response formats described above.
+Most commands return a **StateUpdate**, describing the current input state. `CMD_GET_SETTINGS`, `CMD_CLIENT_LOG`, `CMD_IS_PROCESS_DISABLED`, `CMD_GET_LANGUAGE_BAR_SETTINGS` and `CMD_TOGGLE_SETTING` return their own response formats.
 
 **Format**:
 

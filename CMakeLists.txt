@@ -119,6 +119,11 @@ target_include_directories(ShiftKeyStateTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Cli
 target_link_libraries(ShiftKeyStateTest PRIVATE gtest_main)
 add_test(NAME ShiftKeyStateTest COMMAND ShiftKeyStateTest)
 
+add_executable(QueryIntervalTest tests/QueryIntervalTest.cpp)
+target_include_directories(QueryIntervalTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Client)
+target_link_libraries(QueryIntervalTest PRIVATE gtest_main)
+add_test(NAME QueryIntervalTest COMMAND QueryIntervalTest)
+
 add_executable(NativeAsciiPolicyTest tests/NativeAsciiPolicyTest.cpp)
 target_include_directories(NativeAsciiPolicyTest PRIVATE ${CMAKE_SOURCE_DIR}/src/Client ${CMAKE_SOURCE_DIR}/src/Common)
 target_link_libraries(NativeAsciiPolicyTest PRIVATE gtest_main)

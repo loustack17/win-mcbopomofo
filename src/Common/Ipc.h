@@ -41,6 +41,8 @@ enum class Command : int {
   CMD_GET_SETTINGS = 5,
   CMD_CLIENT_LOG = 6,
   CMD_IS_PROCESS_DISABLED = 7,
+  CMD_GET_LANGUAGE_BAR_SETTINGS = 8,
+  CMD_TOGGLE_SETTING = 9,
 };
 
 enum class CandidateSelectionStyle : int {
@@ -76,6 +78,26 @@ struct ResetPayload {
 
 struct ClientSettingsPayload {
   bool shiftToggleOpenClose = true;
+};
+
+// The settings that can be switched from the language bar.
+enum class ToggledSetting : int {
+  kAssociatedPhrases = 0,
+  kHalfWidthPunctuation = 1,
+  kChineseConversion = 2,
+  kFontAnnotation = 3,
+};
+
+struct ToggleSettingPayload {
+  ToggledSetting setting;
+};
+
+// Answers both language bar commands with the state after any change.
+struct LanguageBarSettingsPayload {
+  bool associatedPhrases = false;
+  bool halfWidthPunctuation = false;
+  bool chineseConversion = false;
+  bool fontAnnotation = false;
 };
 
 struct ClientLogPayload {
@@ -156,6 +178,24 @@ std::string SerializeClientSettings(const ClientSettingsPayload& payload);
 // Deserialize a client settings response
 bool DeserializeClientSettings(const std::string& data,
                                ClientSettingsPayload& payload);
+
+// Serialize a get language bar settings command
+std::string SerializeGetLanguageBarSettings();
+// Check if it is a get language bar settings command
+bool IsGetLanguageBarSettingsCommand(const std::string& data);
+
+// Serialize a toggle setting command
+std::string SerializeToggleSetting(const ToggleSettingPayload& payload);
+// Deserialize a toggle setting command
+bool DeserializeToggleSetting(const std::string& data,
+                              ToggleSettingPayload& payload);
+
+// Serialize a language bar settings response
+std::string SerializeLanguageBarSettings(
+    const LanguageBarSettingsPayload& payload);
+// Deserialize a language bar settings response
+bool DeserializeLanguageBarSettings(const std::string& data,
+                                    LanguageBarSettingsPayload& payload);
 
 // Serialize a relayed client log message
 std::string SerializeClientLog(const ClientLogPayload& payload);
