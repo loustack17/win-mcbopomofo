@@ -2,6 +2,9 @@
 
 use std::path::Path;
 
+#[path = "keyboard_layout_session_tests.rs"]
+mod keyboard_layouts;
+
 use super::*;
 use crate::braille::Notation;
 use crate::composed_text::OutputForm;

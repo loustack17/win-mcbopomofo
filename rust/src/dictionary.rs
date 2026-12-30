@@ -254,8 +254,11 @@ fn parse_model_row(row: &[u8]) -> StoredUnigram<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
     use super::*;
-    use crate::test_support::{JUNE_2026, dictionary_from};
+    use crate::test_support::{JUNE_2026, TemporaryDirectory, dictionary_from};
 
     const MODEL: &str = "\
 # format org.openvanilla.mcbopomofo.sorted
@@ -407,5 +410,301 @@ s-s 丙 -4
                 assert_eq!(phrase.readings.join("-"), *reading, "{prefix}");
             }
         }
+    }
+
+    /// The model of upstream's engine tests.
+    const UPSTREAM_MODEL: &str = "\
+# format org.openvanilla.mcbopomofo.sorted
+ㄇㄧㄥˊ 明 -3.07936356
+ㄇㄧㄥˊ 名 -3.12166252
+ㄇㄧㄥˊ 銘 -4.43019121
+ㄇㄧㄥˊ-ㄘˊ 名詞 -4.61364867
+ㄇㄧㄥˊ-ㄘˋ 名次 -5.47446950
+ㄉㄨㄥˋ 動 -2.83459585
+ㄉㄨㄥˋ 洞 -4.31757780
+ㄉㄨㄥˋ-ㄗㄨㄛˋ 動作 -4.17449149
+ㄐㄧㄣ-ㄊㄧㄢ 今天 -3.28959497
+ㄐㄧㄣ-ㄊㄧㄢ MACRO@DATE_TODAY_SHORT -8
+ㄐㄧㄣ-ㄊㄧㄢ MACRO@DATE_TODAY_MEDIUM -8
+ㄔㄥˊ-ㄕˋ 城市 -3.98856498
+ㄔㄥˊ-ㄕˋ 程式 -4.07624939
+ㄔㄥˊ-ㄕˋ 成事 -5.88664994
+ㄙㄜˋ-ㄍㄨˇ 澀谷 -6.78973993
+ㄙㄜˋ-ㄍㄨˇ 渋谷 -6.78973993
+";
+
+    const UPSTREAM_USER_PHRASES: &str = "\
+茗 ㄇㄧㄥˊ
+丼 ㄉㄨㄥˋ
+名刺 ㄇㄧㄥˊ-ㄘˋ
+程式 ㄔㄥˊ-ㄕˋ
+";
+
+    const UPSTREAM_REPLACEMENTS: &str = "\
+動作 动作
+澀谷 渋谷
+";
+
+    fn upstream_dictionary(more: &[(DictionaryFile, &str)]) -> Dictionary {
+        let model = [(DictionaryFile::Model, UPSTREAM_MODEL)];
+        dictionary_from(&[&model, more].concat())
+    }
+
+    fn offered(dictionary: &Dictionary, reading: &str) -> Vec<(String, f64)> {
+        let unigrams = dictionary.unigrams(reading, JUNE_2026).into_iter();
+        unigrams
+            .map(|unigram| (unigram.value, unigram.score))
+            .collect()
+    }
+
+    fn values(dictionary: &Dictionary, reading: &str) -> Vec<String> {
+        let unigrams = dictionary.unigrams(reading, JUNE_2026).into_iter();
+        unigrams.map(|unigram| unigram.value).collect()
+    }
+
+    #[test]
+    fn a_model_answers_only_for_its_readings() {
+        let dictionary = upstream_dictionary(&[]);
+        assert!(dictionary.has_unigrams("ㄇㄧㄥˊ-ㄘˊ", JUNE_2026));
+        assert!(!dictionary.has_unigrams("ㄉㄨㄥˋ-ㄘˊ", JUNE_2026));
+        let best = &offered(&dictionary, "ㄇㄧㄥˊ-ㄘˊ")[0];
+        assert_eq!(best.0, "名詞");
+        assert!(best.1 < 0.0);
+    }
+
+    #[test]
+    fn a_user_phrase_outranks_the_model_word_it_repeats() {
+        let without = upstream_dictionary(&[]);
+        assert_eq!(values(&without, "ㄔㄥˊ-ㄕˋ")[0], "城市");
+        let with = upstream_dictionary(&[(DictionaryFile::UserPhrases, UPSTREAM_USER_PHRASES)]);
+        assert_eq!(values(&with, "ㄔㄥˊ-ㄕˋ")[0], "程式");
+        assert_eq!(
+            offered(&with, "ㄇㄧㄥˊ-ㄘˋ"),
+            [("名刺".to_owned(), 0.0), ("名次".to_owned(), -5.474_469_5),]
+        );
+    }
+
+    #[test]
+    fn replacements_apply_only_while_enabled_and_merge_equal_words() {
+        let mut dictionary =
+            upstream_dictionary(&[(DictionaryFile::Replacements, UPSTREAM_REPLACEMENTS)]);
+        assert_eq!(values(&dictionary, "ㄉㄨㄥˋ-ㄗㄨㄛˋ")[0], "動作");
+        assert_eq!(values(&dictionary, "ㄙㄜˋ-ㄍㄨˇ").len(), 2);
+
+        dictionary.replacement_enabled = true;
+        assert_eq!(values(&dictionary, "ㄉㄨㄥˋ-ㄗㄨㄛˋ")[0], "动作");
+        assert_eq!(values(&dictionary, "ㄙㄜˋ-ㄍㄨˇ"), ["渋谷"]);
+    }
+
+    #[test]
+    fn enabling_a_missing_converter_changes_nothing() {
+        let mut dictionary = upstream_dictionary(&[]);
+        dictionary.converter_enabled = true;
+        assert_eq!(values(&dictionary, "ㄇㄧㄥˊ-ㄘˊ")[0], "名詞");
+    }
+
+    #[test]
+    fn words_converted_to_the_same_text_are_offered_once() {
+        let mut dictionary = upstream_dictionary(&[]);
+        assert!(values(&dictionary, "ㄇㄧㄥˊ").len() > 1);
+        dictionary.converter = Some(Box::new(|_| "!".to_owned()));
+        dictionary.converter_enabled = true;
+        assert_eq!(values(&dictionary, "ㄇㄧㄥˊ"), ["!"]);
+    }
+
+    #[test]
+    fn literal_digits_ignore_user_phrases_and_converters() {
+        let mut dictionary = dictionary_from(&[
+            (DictionaryFile::UserPhrases, "１ 1\n"),
+            (DictionaryFile::ExcludedPhrases, "1 1\n"),
+        ]);
+        dictionary.converter = Some(Box::new(|_| "changed".to_owned()));
+        dictionary.converter_enabled = true;
+        for digit in '0'..='9' {
+            let literal = digit.to_string();
+            assert!(dictionary.has_unigrams(&literal, JUNE_2026), "{digit}");
+            assert_eq!(values(&dictionary, &literal), [literal]);
+        }
+        assert!(dictionary.has_unigrams(" ", JUNE_2026));
+        assert_eq!(values(&dictionary, " "), [" "]);
+        assert!(!dictionary.has_unigrams("01", JUNE_2026));
+        assert_eq!(values(&dictionary, "01"), [""; 0]);
+    }
+
+    fn shipped_model(name: &str) -> Dictionary {
+        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
+        let mut dictionary = Dictionary::default();
+        dictionary.load(DictionaryFile::Model, TextSource::File(&data.join(name)));
+        dictionary
+    }
+
+    #[test]
+    fn the_data_offers_the_words_of_a_reading_in_file_order() {
+        let dictionary = shipped_model("data.txt");
+        let cases: [(&str, &[(&str, f64)]); 7] = [
+            // The first key of the file.
+            ("_ctrl_punctuation_!", &[("！", 0.0)]),
+            // The last key of the file.
+            ("ㄩㄥˋ-ㄩˊ", &[("用於", -4.593_012_36)]),
+            ("_punctuation_<", &[("，", 0.0)]),
+            (
+                "ㄇㄚ",
+                &[
+                    ("嗎", -3.678_322_63),
+                    ("媽", -3.827_550_52),
+                    ("嬤", -5.252_767_31),
+                    ("嬷", -7.301_985_34),
+                    ("㕰", -7.904_045_33),
+                ],
+            ),
+            // A key that is also the prefix of a longer key.
+            (
+                "ㄅㄧㄥ-ㄑㄧˊ",
+                &[("兵棋", -6.870_621_57), ("冰期", -7.171_651_57)],
+            ),
+            // Only the prefix of longer keys.
+            ("ㄅㄚ-ㄅㄟˋ", &[]),
+            ("ㄚ-ㄚ-ㄚ-ㄚ", &[]),
+        ];
+        for (reading, expected) in cases {
+            let expected: Vec<(String, f64)> = expected
+                .iter()
+                .map(|&(value, score)| (value.to_owned(), score))
+                .collect();
+            assert_eq!(offered(&dictionary, reading), expected, "{reading}");
+            assert_eq!(
+                dictionary.has_unigrams(reading, JUNE_2026),
+                !expected.is_empty(),
+                "{reading}"
+            );
+        }
+        assert_eq!(values(&dictionary, "_punctuation_list").len(), 217);
+
+        let plain = shipped_model("data-plain-bpmf.txt");
+        let expected = ["媽", "嗎", "嬤", "㕰", "嬷"].map(|value| (value.to_owned(), 0.0));
+        assert_eq!(offered(&plain, "ㄇㄚ"), expected);
+    }
+
+    fn write(directory: &TemporaryDirectory, name: &str, content: &str) -> PathBuf {
+        let path = directory.path().join(name);
+        fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[test]
+    fn user_phrase_files_are_read_from_disk() {
+        let directory = TemporaryDirectory::new();
+        let cases: [(&str, &str, &str, &[&str]); 12] = [
+            (
+                "plain.txt",
+                "詞 ㄅ-ㄆ\n語 ㄅ-ㄆ\n詞 ㄅ-ㄆ\n",
+                "ㄅ-ㄆ",
+                &["詞", "語"],
+            ),
+            ("使用者詞彙.txt", "詞 ㄅ-ㄆ\n", "ㄅ-ㄆ", &["詞"]),
+            ("comment.txt", "# 詞 ㄅ-ㄆ\n  # 語 ㄅ-ㄆ\n", "ㄅ-ㄆ", &[]),
+            // There are no trailing comments: the last column is the reading.
+            ("trailing.txt", "詞 ㄅ-ㄆ # note\n", "note", &["詞 ㄅ-ㄆ #"]),
+            (
+                "crlf.txt",
+                "# c\r\n詞 ㄅ-ㄆ\r\n語 ㄅ-ㄆ\r\n",
+                "ㄅ-ㄆ",
+                &["詞", "語"],
+            ),
+            (
+                "tabs.txt",
+                "\t詞\tㄅ-ㄆ\t\n語 \t ㄅ-ㄆ \t \n",
+                "ㄅ-ㄆ",
+                &["詞", "語"],
+            ),
+            ("no-final-newline.txt", "詞 ㄅ-ㄆ", "ㄅ-ㄆ", &["詞"]),
+            ("empty.txt", "", "ㄅ-ㄆ", &[]),
+            // A byte order mark is not skipped: it becomes part of the first word.
+            ("bom.txt", "\u{feff}詞 ㄅ-ㄆ\n", "ㄅ-ㄆ", &["\u{feff}詞"]),
+            (
+                "bom-comment.txt",
+                "\u{feff}# 詞 說明\n",
+                "說明",
+                &["\u{feff}# 詞"],
+            ),
+            (
+                "missing-column.txt",
+                "# c\r\n\r\n詞 ㄅ-ㄆ\r\n孤\r\n\n語 ㄅ-ㄆ\nx \n",
+                "ㄅ-ㄆ",
+                &["詞", "語"],
+            ),
+            // A NUL rejects the whole file.
+            ("nul.txt", "詞 ㄅ-ㄆ\n語 \0ㄅ-ㄆ\n", "ㄅ-ㄆ", &[]),
+        ];
+        for (name, content, reading, expected) in cases {
+            let path = write(&directory, name, content);
+            let mut dictionary = Dictionary::default();
+            dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&path));
+            assert_eq!(values(&dictionary, reading), expected, "{name}");
+            assert_eq!(
+                dictionary.has_unigrams(reading, JUNE_2026),
+                !expected.is_empty(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn exclusion_and_replacement_files_apply_to_user_phrases() {
+        let directory = TemporaryDirectory::new();
+        let mut dictionary = Dictionary::default();
+        for (file, name, content) in [
+            (
+                DictionaryFile::UserPhrases,
+                "data.txt",
+                "台 ㄅ-ㄆ\n行 ㄅ-ㄆ\n刪 ㄅ-ㄆ\n",
+            ),
+            (
+                DictionaryFile::ExcludedPhrases,
+                "exclude-phrases.txt",
+                "刪 ㄅ-ㄆ\n孤\n",
+            ),
+            (
+                DictionaryFile::Replacements,
+                "phrases-replacement.txt",
+                "台 臺 灣\r\n行 列\n行 欄\n孤\n",
+            ),
+        ] {
+            let path = write(&directory, name, content);
+            dictionary.load(file, TextSource::File(&path));
+        }
+        assert_eq!(values(&dictionary, "ㄅ-ㄆ"), ["台", "行"]);
+
+        dictionary.replacement_enabled = true;
+        assert_eq!(values(&dictionary, "ㄅ-ㄆ"), ["臺 灣", "列"]);
+    }
+
+    #[test]
+    fn reloading_a_missing_file_drops_its_phrases() {
+        let directory = TemporaryDirectory::new();
+        let path = write(&directory, "data.txt", "詞 ㄅ-ㄆ\n孤\n");
+        let mut dictionary = Dictionary::default();
+        dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&path));
+        assert!(dictionary.has_unigrams("ㄅ-ㄆ", JUNE_2026));
+
+        let missing = directory.path().join("data.txt.missing");
+        dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&missing));
+        assert!(!dictionary.has_unigrams("ㄅ-ㄆ", JUNE_2026));
+    }
+
+    // Editors may overwrite the user files while they are loaded.
+    #[cfg(windows)]
+    #[test]
+    fn loaded_files_can_be_replaced_and_truncated() {
+        let directory = TemporaryDirectory::new();
+        let user = write(&directory, "data.txt", "詞 ㄅ-ㄆ\n");
+        let excluded = write(&directory, "exclude-phrases.txt", "語 ㄅ-ㄆ\n");
+        let mut dictionary = Dictionary::default();
+        dictionary.load(DictionaryFile::UserPhrases, TextSource::File(&user));
+        dictionary.load(DictionaryFile::ExcludedPhrases, TextSource::File(&excluded));
+
+        let temporary = write(&directory, "data.txt.tmp", "");
+        fs::rename(temporary, user).unwrap();
+        fs::File::create(excluded).unwrap();
     }
 }

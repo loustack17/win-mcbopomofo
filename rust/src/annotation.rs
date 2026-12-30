@@ -106,7 +106,93 @@ fn text_after_key(table: &PhraseTable, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::test_support::annotator_of;
+
+    /// The databases of upstream's annotator tests.
+    const UPSTREAM_VARIANTS: &str = "\
+# format org.openvanilla.mcbopomofo.sorted
+一-na 一\u{E01E0}
+一-ㄧ 一
+一-ㄧˊ 一\u{E01E1}
+一-ㄧˋ 一\u{E01E2}
+個-na 個\u{E01E0}
+個-ㄍㄜˇ 個\u{E01E2}
+個-ㄍㄜˋ 個
+個-ㄍㄜ˙ 個\u{E01E1}";
+
+    const UPSTREAM_PUA_BLOCKS: &str = "\
+# format org.openvanilla.mcbopomofo.sorted
+ㄍㄚˋ \u{F145}
+ㄧㄚˊ \u{F4BB}";
+
+    type Case<'a> = (&'a str, &'a str, &'a str, AnnotationUse);
+
+    fn assert_annotates(annotator: &Annotator, cases: &[Case]) {
+        for &(character, reading, text, used) in cases {
+            let expected = Annotation {
+                text: text.to_owned(),
+                used,
+            };
+            assert_eq!(
+                annotator.annotate(character, reading),
+                Some(expected),
+                "{character} {reading}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_annotator_without_databases_annotates_nothing() {
+        let annotator = Annotator::default();
+        assert!(!annotator.is_loaded());
+        assert_eq!(annotator.annotate("個", "ㄍㄜˋ"), None);
+    }
+
+    #[test]
+    fn a_character_is_marked_as_its_reading_needs() {
+        use AnnotationUse::{Plain, Pua, VariantSelector};
+        let annotator = annotator_of(
+            TextSource::Memory(UPSTREAM_VARIANTS.as_bytes()),
+            TextSource::Memory(UPSTREAM_PUA_BLOCKS.as_bytes()),
+        );
+        assert!(annotator.is_loaded());
+        assert_annotates(
+            &annotator,
+            &[
+                ("個", "ㄍㄜˋ", "個", Plain),
+                ("個", "ㄍㄜ˙", "個\u{E01E1}", VariantSelector),
+                ("個", "ㄍㄚˋ", "個\u{E01E0}\u{F145}", Pua),
+                ("個", "ㄍ", "個\u{E01E0}", VariantSelector),
+                ("人", "ㄖㄣˊ", "人", Plain),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_data_annotates_characters_with_their_readings() {
+        use AnnotationUse::{Plain, Pua, VariantSelector};
+        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
+        let annotator = annotator_of(
+            TextSource::File(&data.join("bpmfvs-variants.txt")),
+            TextSource::File(&data.join("bpmfvs-pua.txt")),
+        );
+        assert_annotates(
+            &annotator,
+            &[
+                // The default reading.
+                ("行", "ㄒㄧㄥˊ", "行", Plain),
+                ("行", "ㄏㄤˊ", "行\u{E01E1}", VariantSelector),
+                ("行", "ㄍㄜˋ", "行\u{E01E0}\u{F156}", Pua),
+                // No such block.
+                ("行", "ㄅㄧㄤˋ", "行\u{E01E0}", VariantSelector),
+                ("A", "ㄍㄜˋ", "A", Plain),
+                ("，", "_punctuation_<", "，", Plain),
+            ],
+        );
+    }
 
     #[test]
     fn only_databases_with_a_header_are_loaded() {

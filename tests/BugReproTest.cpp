@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -190,19 +191,15 @@ class DirectPunctuationTest : public BugReproTest {
  protected:
   void SetUp() override {
     BugReproTest::SetUp();
-    static constexpr char model[] = R"(
-# format org.openvanilla.mcbopomofo.sorted
-_half_punctuation_! ! -9.0
-_half_punctuation_! ！ -1.0
-_half_punctuation_, , -1.0
-_half_punctuation_< , -1.0
-_punctuation_, ， -1.0
-_punctuation_< ， -1.0
-ㄋㄧ 你 -1.0
-ㄋㄧˇ 你 -1.0
-)";
-    lm->loadLanguageModel(model, sizeof(model));
+    loadModel();
     controller->setChooseCandidateUsingSpace(false);
+  }
+
+  void TearDown() override {
+    // Windows does not let a mapped file be removed.
+    controller.reset();
+    lm.reset();
+    std::filesystem::remove(modelPath_);
   }
 
   void composeChinese() {
@@ -211,14 +208,38 @@ _punctuation_< ， -1.0
     ASSERT_TRUE(controller->handleKey(Key::asciiKey('3', false, false)));
     ASSERT_EQ(ui->lastState.composingBuffer, "你");
   }
-};
 
-TEST_F(DirectPunctuationTest,
-       StandaloneFullWidthPunctuationCommitsImmediately) {
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
-  EXPECT_EQ(ui->committedString, "，");
-  EXPECT_TRUE(isEmptyShown());
-}
+  Key shiftedLetter(char letter) {
+    IPC::KeyEventPayload payload{};
+    payload.vk = static_cast<unsigned>(letter);
+    payload.ascii = static_cast<unsigned>(letter);
+    payload.shift = true;
+    return mapIpcKey(payload);
+  }
+
+ private:
+  // The rows have to be sorted by key.
+  void loadModel() {
+    modelPath_ = std::filesystem::temp_directory_path() /
+                 "mcbopomofo-bugrepro-model.txt";
+    std::ofstream model(modelPath_, std::ios::binary);
+    model << "# format org.openvanilla.mcbopomofo.sorted\n"
+             "_half_punctuation_< , -1.0\n";
+    for (char letter = 'A'; letter <= 'Z'; ++letter) {
+      const std::string reading = "_letter_" + std::string(1, letter);
+      model << reading << " " << static_cast<char>(letter + 'a' - 'A')
+            << " 0.0\n"
+            << reading << " " << letter << " -1.0\n";
+    }
+    model << "_punctuation_< ， -1.0\n"
+             "ㄋㄧˇ 你 -1.0\n";
+    model.close();
+    const auto utf8 = modelPath_.u8string();
+    lm->loadLanguageModel(std::string(utf8.begin(), utf8.end()).c_str());
+  }
+
+  std::filesystem::path modelPath_;
+};
 
 TEST_F(DirectPunctuationTest,
        StandaloneHalfWidthPunctuationCommitsImmediately) {
@@ -228,82 +249,11 @@ TEST_F(DirectPunctuationTest,
   EXPECT_TRUE(isEmptyShown());
 }
 
-TEST_F(DirectPunctuationTest, PunctuationCommitsPendingChineseTogether) {
-  composeChinese();
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
-  EXPECT_EQ(ui->committedString, "你，");
-  EXPECT_TRUE(isEmptyShown());
-}
-
-TEST_F(DirectPunctuationTest, SpaceCommitsPendingChineseTogether) {
-  composeChinese();
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE, false, false)));
-  EXPECT_EQ(ui->committedString, "你 ");
-  EXPECT_TRUE(isEmptyShown());
-}
-
-TEST_F(DirectPunctuationTest, EmptySpacePassesThroughToApplication) {
-  EXPECT_FALSE(controller->handleKey(Key::asciiKey(Key::SPACE, false, false)));
-  EXPECT_TRUE(ui->committedString.empty());
-}
-
-TEST_F(DirectPunctuationTest, PunctuationDoesNotCommitUnfinishedReading) {
-  ASSERT_TRUE(controller->handleKey(Key::asciiKey('s', false, false)));
-  ASSERT_EQ(ui->lastState.composingBuffer, "ㄋ");
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
-  EXPECT_TRUE(ui->committedString.empty());
-  EXPECT_EQ(ui->lastState.composingBuffer, "ㄋ");
-}
-
 TEST_F(DirectPunctuationTest, RepeatedPunctuationSelectionKeepsComposition) {
   controller->setRepeatedPunctuationToSelectCandidateEnabled(true);
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_TRUE(ui->committedString.empty());
   EXPECT_EQ(ui->lastState.composingBuffer, "，");
-}
-
-TEST_F(DirectPunctuationTest, PunctuationInsideChineseKeepsComposition) {
-  composeChinese();
-  ASSERT_TRUE(controller->handleKey(Key(0, Key::KeyName::LEFT)));
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
-  EXPECT_TRUE(ui->committedString.empty());
-  EXPECT_EQ(ui->lastState.composingBuffer, "，你");
-}
-
-TEST_F(DirectPunctuationTest, HsuPunctuationCommitsImmediately) {
-  controller->setKeyboardLayout(KeyboardLayout::Hsu);
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey(',', false, false)));
-  EXPECT_EQ(ui->committedString, "，");
-}
-
-TEST_F(DirectPunctuationTest, UnchangedHsuHalfWidthPunctuationPassesToHost) {
-  controller->setKeyboardLayout(KeyboardLayout::Hsu);
-  controller->setHalfWidthPunctuationEnabled(true);
-  EXPECT_FALSE(controller->handleKey(Key::asciiKey(',', false, false)));
-  EXPECT_TRUE(ui->committedString.empty());
-  EXPECT_TRUE(isEmptyShown());
-}
-
-TEST_F(DirectPunctuationTest,
-       HalfWidthPunctuationCommitsPendingChineseTogether) {
-  controller->setHalfWidthPunctuationEnabled(true);
-  composeChinese();
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
-  EXPECT_EQ(ui->committedString, "你,");
-}
-
-TEST_F(DirectPunctuationTest, HalfWidthPassthroughUsesHighestScoredCandidate) {
-  controller->setHalfWidthPunctuationEnabled(true);
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey('!', false, false)));
-  EXPECT_EQ(ui->committedString, "！");
-}
-
-TEST_F(DirectPunctuationTest, SpaceStillCompletesUnfinishedReading) {
-  ASSERT_TRUE(controller->handleKey(Key::asciiKey('s', false, false)));
-  ASSERT_TRUE(controller->handleKey(Key::asciiKey('u', false, false)));
-  EXPECT_TRUE(controller->handleKey(Key::asciiKey(Key::SPACE, false, false)));
-  EXPECT_TRUE(ui->committedString.empty());
-  EXPECT_EQ(ui->lastState.composingBuffer, "你");
 }
 
 TEST_F(DirectPunctuationTest, CandidateSpaceStillPagesCandidates) {
@@ -314,41 +264,12 @@ TEST_F(DirectPunctuationTest, CandidateSpaceStillPagesCandidates) {
   EXPECT_FALSE(ui->lastState.candidates.empty());
 }
 
-class ShiftLetterTest : public DirectPunctuationTest {
- protected:
-  void SetUp() override {
-    DirectPunctuationTest::SetUp();
-    static const std::string model = [] {
-      std::string data = "# format org.openvanilla.mcbopomofo.sorted\n";
-      for (char letter = 'A'; letter <= 'Z'; ++letter) {
-        const std::string reading = "_letter_" + std::string(1, letter);
-        data +=
-            reading + " " + static_cast<char>(letter + 'a' - 'A') + " 0.0\n";
-        data += reading + " " + letter + " -1.0\n";
-      }
-      for (char digit = '0'; digit <= '9'; ++digit) {
-        data += "_numpad_" + std::string(1, digit) + " " + digit + " 0.0\n";
-      }
-      return data + "_punctuation_! ！ -1.0\nㄋㄧ 你 -1.0\nㄋㄧˇ 你 -1.0\n";
-    }();
-    lm->loadLanguageModel(model.data(), model.size());
-  }
-
-  Key shiftedLetter(char letter) {
-    IPC::KeyEventPayload payload{};
-    payload.vk = static_cast<unsigned>(letter);
-    payload.ascii = static_cast<unsigned>(letter);
-    payload.shift = true;
-    return mapIpcKey(payload);
-  }
-};
-
 class KeyboardLayoutTest
-    : public ShiftLetterTest,
+    : public DirectPunctuationTest,
       public ::testing::WithParamInterface<KeyboardLayout> {
  protected:
   void SetUp() override {
-    ShiftLetterTest::SetUp();
+    DirectPunctuationTest::SetUp();
     controller->setKeyboardLayout(GetParam());
   }
 
@@ -360,9 +281,9 @@ class KeyboardLayoutTest
     return GetParam() == KeyboardLayout::ETen ? "56" : "0123456789";
   }
 
-  Key digitKey(char digit, bool numberPad = false) {
+  Key digitKey(char digit) {
     IPC::KeyEventPayload payload{};
-    payload.vk = numberPad ? VK_NUMPAD0 + digit - '0' : digit;
+    payload.vk = digit;
     payload.ascii = static_cast<unsigned>(digit);
     return mapIpcKey(payload);
   }
@@ -416,96 +337,12 @@ TEST_P(KeyboardLayoutTest, LowercaseSettingCommitsAllLettersFromEmptyState) {
   }
 }
 
-TEST_P(KeyboardLayoutTest,
-       UppercaseSettingCommitsPendingChineseWithAllLetters) {
-  controller->setPutLowercaseLettersToComposingBuffer(false);
-  for (char letter = 'A'; letter <= 'Z'; ++letter) {
-    SCOPED_TRACE(letter);
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(shiftedLetter(letter)));
-    EXPECT_EQ(ui->committedString, "你" + std::string(1, letter));
-    EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-  }
-}
-
-TEST_P(KeyboardLayoutTest,
-       LowercaseSettingCommitsPendingChineseWithAllLetters) {
-  controller->setPutLowercaseLettersToComposingBuffer(true);
-  for (char letter = 'A'; letter <= 'Z'; ++letter) {
-    SCOPED_TRACE(letter);
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(shiftedLetter(letter)));
-    EXPECT_EQ(ui->committedString,
-              "你" + std::string(1, static_cast<char>(letter + 'a' - 'A')));
-    EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-  }
-}
-
 TEST_P(KeyboardLayoutTest, OrdinaryChineseInputStillCommits) {
   ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
   IPC::KeyEventPayload payload{};
   payload.vk = VK_RETURN;
   ASSERT_TRUE(controller->handleKey(mapIpcKey(payload)));
   EXPECT_EQ(ui->committedString, "你");
-}
-
-TEST_P(KeyboardLayoutTest, TopRowDigitsCommitFromEmptyState) {
-  for (char digit : literalDigits()) {
-    SCOPED_TRACE(digit);
-    ASSERT_TRUE(controller->handleKey(digitKey(digit)));
-    EXPECT_EQ(ui->committedString, std::string(1, digit));
-    EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-  }
-}
-
-TEST_P(KeyboardLayoutTest, TopRowDigitsCommitPendingChinese) {
-  for (char digit : literalDigits()) {
-    SCOPED_TRACE(digit);
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(digitKey(digit)));
-    EXPECT_EQ(ui->committedString, "你" + std::string(1, digit));
-    EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-  }
-}
-
-TEST_P(KeyboardLayoutTest, TopRowDigitsDoNotDependOnNumberPadEntries) {
-  constexpr char model[] = R"(
-# format org.openvanilla.mcbopomofo.sorted
-_numpad_1 １ 10.0
-ㄋㄧ 你 -1.0
-ㄋㄧˇ 你 -1.0
-ㄋㄧˇ-1 changed 10.0
-)";
-  lm->loadLanguageModel(model, sizeof(model));
-  for (char digit : literalDigits()) {
-    SCOPED_TRACE(digit);
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(digitKey(digit)));
-    EXPECT_EQ(ui->committedString, "你" + std::string(1, digit));
-    EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-  }
-}
-
-TEST_F(ShiftLetterTest, LiteralDigitsIgnoreUserPhrasesAndConverters) {
-  constexpr char userPhrases[] = "１ 1\n";
-  constexpr char excludedPhrases[] = "1 1\n";
-  lm->loadUserPhrases(userPhrases, sizeof(userPhrases));
-  lm->loadExcludedPhrases(excludedPhrases, sizeof(excludedPhrases));
-  lm->setExternalConverter([](const std::string&) { return "changed"; });
-  lm->setExternalConverterEnabled(true);
-  for (char digit = '0'; digit <= '9'; ++digit) {
-    SCOPED_TRACE(digit);
-    const std::string literal(1, digit);
-    ASSERT_TRUE(lm->hasUnigrams(literal));
-    const auto unigrams = lm->getUnigrams(literal);
-    ASSERT_EQ(unigrams.size(), 1u);
-    EXPECT_EQ(unigrams[0].value, literal);
-  }
-  EXPECT_TRUE(lm->hasUnigrams(" "));
-  ASSERT_EQ(lm->getUnigrams(" ").size(), 1u);
-  EXPECT_EQ(lm->getUnigrams(" ")[0].value, " ");
-  EXPECT_FALSE(lm->hasUnigrams("01"));
-  EXPECT_TRUE(lm->getUnigrams("01").empty());
 }
 
 TEST_P(KeyboardLayoutTest, TopRowDigitsCommitInPlainBopomofoMode) {
@@ -519,92 +356,6 @@ TEST_P(KeyboardLayoutTest, TopRowDigitsCommitInPlainBopomofoMode) {
   }
 }
 
-TEST_P(KeyboardLayoutTest, ShiftedDigitStillOutputsPunctuation) {
-  IPC::KeyEventPayload payload{};
-  payload.vk = '1';
-  payload.ascii = '!';
-  payload.shift = true;
-  ASSERT_TRUE(controller->handleKey(mapIpcKey(payload)));
-  EXPECT_EQ(ui->committedString, "！");
-  EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-}
-
-TEST_P(KeyboardLayoutTest, TopRowDigitsIgnoreRepeatedPunctuationSetting) {
-  controller->setRepeatedPunctuationToSelectCandidateEnabled(true);
-  for (char digit : literalDigits()) {
-    SCOPED_TRACE(digit);
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(digitKey(digit)));
-    EXPECT_EQ(ui->committedString, "你" + std::string(1, digit));
-    EXPECT_TRUE(ui->lastState.composingBuffer.empty());
-  }
-}
-
-TEST_P(KeyboardLayoutTest, TopRowDigitsInsideChineseKeepComposition) {
-  for (char digit : literalDigits()) {
-    SCOPED_TRACE(digit);
-    ui->committedString.clear();
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(Key::namedKey(Key::KeyName::LEFT)));
-    ASSERT_TRUE(controller->handleKey(digitKey(digit)));
-    EXPECT_TRUE(ui->committedString.empty());
-    EXPECT_EQ(ui->lastState.composingBuffer, std::string(1, digit) + "你");
-    EXPECT_EQ(ui->lastState.cursorIndex, 1);
-    ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
-    EXPECT_EQ(ui->committedString, std::string(1, digit) + "你");
-  }
-}
-
-TEST_P(KeyboardLayoutTest, MappedDigitsStillEnterPhoneticReadings) {
-  for (char digit = '0'; digit <= '9'; ++digit) {
-    if (literalDigits().find(digit) != std::string::npos) {
-      continue;
-    }
-    SCOPED_TRACE(digit);
-    ASSERT_TRUE(controller->handleKey(digitKey(digit)));
-    EXPECT_TRUE(ui->committedString.empty());
-    EXPECT_FALSE(ui->lastState.composingBuffer.empty());
-    EXPECT_EQ(ui->lastState.composingBuffer.find(digit), std::string::npos);
-    ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::ESC)));
-  }
-}
-
-TEST_P(KeyboardLayoutTest, CandidateDigitsStillSelectChinese) {
-  ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-  ASSERT_TRUE(controller->handleKey(Key::namedKey(Key::KeyName::DOWN)));
-  ASSERT_FALSE(ui->lastState.candidates.empty());
-  ASSERT_TRUE(controller->handleKey(digitKey('1')));
-  EXPECT_TRUE(ui->committedString.empty());
-  EXPECT_EQ(ui->lastState.composingBuffer, "你");
-  EXPECT_TRUE(ui->lastState.candidates.empty());
-  ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
-  EXPECT_EQ(ui->committedString, "你");
-}
-
-TEST_P(KeyboardLayoutTest, NumberPadDigitsKeepExistingCompositionBehavior) {
-  for (char digit = '0'; digit <= '9'; ++digit) {
-    SCOPED_TRACE(digit);
-    ui->committedString.clear();
-    ASSERT_NO_FATAL_FAILURE(composeChineseForLayout());
-    ASSERT_TRUE(controller->handleKey(digitKey(digit, true)));
-    EXPECT_TRUE(ui->committedString.empty());
-    EXPECT_EQ(ui->lastState.composingBuffer, "你" + std::string(1, digit));
-    ASSERT_TRUE(controller->handleKey(Key::asciiKey(Key::RETURN)));
-    EXPECT_EQ(ui->committedString, "你" + std::string(1, digit));
-  }
-}
-
-TEST_F(ShiftLetterTest, TopRowDigitDoesNotCommitUnfinishedHsuReading) {
-  controller->setKeyboardLayout(KeyboardLayout::Hsu);
-  ASSERT_TRUE(controller->handleKey(Key::asciiKey('b')));
-  ASSERT_EQ(ui->lastState.composingBuffer, "ㄅ");
-  for (char digit = '0'; digit <= '9'; ++digit) {
-    SCOPED_TRACE(digit);
-    EXPECT_TRUE(controller->handleKey(Key::asciiKey(digit)));
-    EXPECT_TRUE(ui->committedString.empty());
-    EXPECT_EQ(ui->lastState.composingBuffer, "ㄅ");
-  }
-}
 INSTANTIATE_TEST_SUITE_P(
     AllLayouts, KeyboardLayoutTest,
     ::testing::Values(KeyboardLayout::Standard, KeyboardLayout::ETen,
@@ -629,7 +380,7 @@ TEST_F(DirectPunctuationTest, EnteringPinyinRemovesOnlyTheUnfinishedReading) {
   EXPECT_TRUE(ui->committedString.empty());
 }
 
-TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
+TEST(WindowsKeyBridgeTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
   const unsigned shortcutKeys[] = {VK_SPACE, VK_RETURN, VK_TAB,
                                    VK_LEFT,  '1',       VK_OEM_1};
   for (unsigned vk : shortcutKeys) {
@@ -646,6 +397,37 @@ TEST_F(ShiftLetterTest, BridgePreservesShiftForShortcutsAndCandidateSelection) {
   payload.ctrl = true;
   EXPECT_TRUE(mapIpcKey(payload).shiftPressed);
   EXPECT_TRUE(mapIpcKey(payload).ctrlPressed);
+}
+
+TEST(WindowsKeyBridgeTest, TypedCharactersKeepTheirOrigin) {
+  const auto map = [](unsigned vk, char ascii, bool shift) {
+    IPC::KeyEventPayload payload{};
+    payload.vk = vk;
+    payload.ascii = static_cast<unsigned>(ascii);
+    payload.shift = shift;
+    return mapIpcKey(payload);
+  };
+  for (char letter = 'A'; letter <= 'Z'; ++letter) {
+    SCOPED_TRACE(letter);
+    const Key key = map(letter, letter, true);
+    EXPECT_EQ(key.ascii, letter);
+    EXPECT_FALSE(key.shiftPressed);
+    EXPECT_FALSE(key.isFromNumberPad);
+  }
+  for (char digit = '0'; digit <= '9'; ++digit) {
+    SCOPED_TRACE(digit);
+    const Key topRow = map(digit, digit, false);
+    EXPECT_EQ(topRow.ascii, digit);
+    EXPECT_FALSE(topRow.shiftPressed);
+    EXPECT_FALSE(topRow.isFromNumberPad);
+    const Key numberPad = map(VK_NUMPAD0 + digit - '0', digit, false);
+    EXPECT_EQ(numberPad.ascii, digit);
+    EXPECT_TRUE(numberPad.isFromNumberPad);
+  }
+  const Key exclamation = map('1', '!', true);
+  EXPECT_EQ(exclamation.ascii, '!');
+  EXPECT_TRUE(exclamation.shiftPressed);
+  EXPECT_FALSE(exclamation.isFromNumberPad);
 }
 
 TEST_F(DirectPunctuationTest, UnknownCtrlEnterSettingCountsAsDisabled) {
