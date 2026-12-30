@@ -7,6 +7,7 @@
 #include "LanguageModelLoader.h"
 #include "McBopomofoLM.h"
 #include "ParselessPhraseDB.h"
+#include "PathCompat.h"
 #include "UIInterface.h"
 #include "WindowsKeyBridge.h"
 
@@ -875,6 +876,14 @@ TEST_F(BugReproTest, NumberRowCommitsForLayoutsWithoutNumberKeys) {
       EXPECT_EQ(stateCount, 1);
     }
   }
+}
+
+TEST(PathTest, Utf8PathsKeepCharactersOutsideTheCodePage) {
+  // A Chinese name and an emoji, which no ANSI code page has together.
+  const std::string utf8 =
+      "C:\\\xE7\x8E\x8B\xE5\xB0\x8F\xE6\x98\x8E\xF0\x9F\x98\x80";
+  EXPECT_EQ(fcitx5_compat::pathFromUtf8(utf8).wstring(),
+            L"C:\\\u738B\u5C0F\u660E\U0001F600");
 }
 
 int main(int argc, char** argv) {

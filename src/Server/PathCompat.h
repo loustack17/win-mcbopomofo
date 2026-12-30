@@ -69,6 +69,12 @@ inline std::string userDirectory() {
   return "";
 }
 
+// A path made of a narrow string would be read in the ANSI code page, in which
+// UTF-8 is wrong or even invalid.
+inline std::filesystem::path pathFromUtf8(const std::string& path) {
+  return Utf8ToUtf16(path);
+}
+
 }  // namespace fcitx5_compat
 }  // namespace McBopomofo
 

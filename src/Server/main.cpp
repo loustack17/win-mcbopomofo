@@ -263,7 +263,7 @@ std::string NormalizeProcessName(std::string value) {
 }
 
 std::filesystem::path DisabledAppsPath(const std::string& userDir) {
-  return std::filesystem::path(userDir) / kDisabledAppsFilename;
+  return fcitx5_compat::pathFromUtf8(userDir) / kDisabledAppsFilename;
 }
 
 void EnsureDisabledAppsFile(const std::filesystem::path& path) {
@@ -276,7 +276,7 @@ void EnsureDisabledAppsFile(const std::filesystem::path& path) {
   std::ofstream file(path);
   if (!file) {
     FCITX_MCBOPOMOFO_INFO()
-        << "Failed to create disabled apps file: " << path.string();
+        << "Failed to create disabled apps file: " << path;
     return;
   }
 
@@ -284,7 +284,7 @@ void EnsureDisabledAppsFile(const std::filesystem::path& path) {
   for (const char* app : kDefaultDisabledApps) {
     file << app << "\n";
   }
-  FCITX_MCBOPOMOFO_INFO() << "Created disabled apps file: " << path.string();
+  FCITX_MCBOPOMOFO_INFO() << "Created disabled apps file: " << path;
 }
 
 bool IsProcessDisabledByList(const std::filesystem::path& path,
@@ -336,7 +336,7 @@ void ApplyDarkThemeToWindow(HWND hwnd) {
 }
 
 void LogDataFileStatus(const char* label, const std::filesystem::path& path) {
-  FCITX_MCBOPOMOFO_INFO() << label << ": " << path.string()
+  FCITX_MCBOPOMOFO_INFO() << label << ": " << path
                           << ", exists: " << std::filesystem::exists(path);
 }
 
@@ -609,7 +609,7 @@ class ServerFileReloader {
 
   void LogWatchedFiles() const {
     FCITX_MCBOPOMOFO_INFO()
-        << "Watching settings file: " << settingsFile_.Path().string();
+        << "Watching settings file: " << settingsFile_.Path();
   }
 
   void Check() {
@@ -795,7 +795,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv != nullptr && argc >= 2) {
     std::string dataPath = Utf16ToUtf8(argv[1]);
-    LogDataFileStatus("Language model data file (custom override)", dataPath);
+    LogDataFileStatus("Language model data file (custom override)",
+                      fcitx5_compat::pathFromUtf8(dataPath));
     lm->loadLanguageModel(dataPath.c_str());
   }
   LocalFree(argv);
@@ -846,10 +847,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   EnsureDisabledAppsFile(disabledAppsPath);
   HWND hwndTray = nullptr;
 
+  const std::filesystem::path settingsPath =
+      fcitx5_compat::pathFromUtf8(userDir) / "mcbopomofo.ini";
   auto reloadSettings = [&]() {
-    FCITX_MCBOPOMOFO_INFO()
-        << "Reloading settings from: "
-        << (std::filesystem::path(userDir) / "mcbopomofo.ini").string();
+    FCITX_MCBOPOMOFO_INFO() << "Reloading settings from: " << settingsPath;
     settings.load();
     settings.applyTo(controller);
     controller.setCandidateWindowColors(ReadCandidateWindowColors());
@@ -870,7 +871,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   };
 
   ServerFileReloader fileReloader(
-      std::filesystem::path(userDir) / "mcbopomofo.ini",
+      settingsPath,
       [&]() {
         std::lock_guard<std::mutex> lock(reloadMutex);
         reloadSettings();

@@ -108,7 +108,8 @@ void ApplyDarkThemeToWindow(HWND hwnd) {
 }
 
 std::wstring SettingsPath() {
-  std::filesystem::path path(McBopomofo::fcitx5_compat::userDirectory());
+  std::filesystem::path path = McBopomofo::fcitx5_compat::pathFromUtf8(
+      McBopomofo::fcitx5_compat::userDirectory());
   path /= "mcbopomofo.ini";
   return path.wstring();
 }

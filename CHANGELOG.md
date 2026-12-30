@@ -3,6 +3,7 @@
 ## 1.0.0-beta.12
 
 - Characters annotated for Bopomofo fonts no longer carry a stray line break character.
+- The input method now works when the Windows user name has characters other than ASCII, such as Chinese. On a Chinese system the server stopped when it started; elsewhere it did not find the settings and the phrases of the user.
 
 ## 1.0.0-beta.11
 
