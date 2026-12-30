@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.12
+
+- Characters annotated for Bopomofo fonts no longer carry a stray line break character.
+
 ## 1.0.0-beta.11
 
 - Fix keys that were sometimes lost when typing quickly.

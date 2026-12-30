@@ -1,0 +1,2 @@
+# The dictionary lookups treat every byte of a line as data.
+/data/*.txt text eol=lf
