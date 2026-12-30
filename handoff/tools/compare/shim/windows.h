@@ -1,14 +1,21 @@
 #pragma once
 // Linux stand-in for the few Win32 names the input engine sources use.
 #include <cstdint>
+#include <cstdlib>
 #include <cwchar>
 #define MAX_PATH 260
 #define CSIDL_APPDATA 0x1a
 #define SUCCEEDED(x) ((x) >= 0)
 typedef long HRESULT; typedef unsigned long DWORD; typedef void* HANDLE; typedef void* HWND;
 typedef void* HINSTANCE; typedef unsigned int UINT;
-inline DWORD GetModuleFileNameW(void*, wchar_t* b, DWORD) { b[0] = 0; return 0; }
-inline HRESULT SHGetFolderPathW(void*, int, void*, DWORD, wchar_t* p) { p[0] = 0; return -1; }
+// The two folders come from the environment; without it there are none.
+inline bool mcb_folder(const char* variable, wchar_t* out) {
+  const char* value = std::getenv(variable);
+  if (!value || std::mbstowcs(out, value, MAX_PATH) >= MAX_PATH) out[0] = 0;
+  return out[0] != 0;
+}
+inline DWORD GetModuleFileNameW(void*, wchar_t* b, DWORD) { mcb_folder("MCB_EXE_PATH", b); return 0; }
+inline HRESULT SHGetFolderPathW(void*, int, void*, DWORD, wchar_t* p) { return mcb_folder("MCB_APPDATA", p) ? 0 : -1; }
 inline HINSTANCE GetModuleHandle(const void*) { return nullptr; }
 #define MB_ICONHAND 0x10
 #define SW_SHOW 5

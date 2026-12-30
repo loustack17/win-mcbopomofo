@@ -39,9 +39,11 @@ Why the label stayed behind: an editor that loses the focus ends the composition
 
 ## Next
 
-Nothing is in progress. When the maintainer asks:
+In progress: PR #22 (`feature/rust-dictionary-loading`, 2.0.0-alpha.14) moves the log, the loading of dictionaries and the user's phrase files to Rust. `check.sh cpp` and the comparison tools here fit that branch, not `rust` as long as it is not merged. Then, when the maintainer asks:
 
-1. Next migration part: Server settings and dictionary loading; then the rest of the Server, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
+1. The settings (`Settings.cpp`, `mcbopomofo.ini`), which ConfigApp uses too. Then the pipe and the messages, the windows and the tray, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
+
+To be decided by the maintainer: nothing loads `data-plain-bpmf.txt`, so plain Bopomofo uses the ordinary dictionary.
 
 C++ left on `rust` without tests, in lines: Server 6,900, Common 1,000, ConfigApp 3,000 (1,700 of them `resource.h`), Client 4,700. The input engine is done.
 
@@ -75,7 +77,7 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 | Command | Expected |
 |---|---|
-| `handoff/check.sh rust` | clippy clean, 264 tests |
+| `handoff/check.sh rust` | clippy clean, 291 tests |
 | `handoff/check.sh cpp` | 46 + 6 tests |
 | `handoff/check.sh pipe` | 9 tests, under Wine |
 | `cd handoff/tools/compare && SEEDS=200 EVENTS=500 ./run.sh fixes; ./run.sh all` | old and new engine give the same result |

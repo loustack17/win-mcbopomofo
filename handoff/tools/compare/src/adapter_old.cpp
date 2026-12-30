@@ -1,4 +1,14 @@
+// The old tree's own loader and phrase editing, built as for Windows for its
+// file names. The standard headers come first so that they stay Linux ones.
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#define _WIN32
+#include "LanguageModelLoader.cpp"
+#include "TimestampedPath.cpp"
+#undef _WIN32
 
 #include "KeyHandler.h"
 #include "WindowsKeyBridge.h"
@@ -6,6 +16,11 @@
 
 using namespace McBopomofo;
 namespace IS = McBopomofo::InputStates;
+
+namespace McBopomofo {
+LogMessageContext::LogMessageContext(const char* level) : level_(level) {}
+LogMessageContext::~LogMessageContext() {}
+}  // namespace McBopomofo
 
 namespace harness {
 namespace {
@@ -40,10 +55,53 @@ struct ControllerStrings : InputController::LocalizedStrings {
   std::string excludePrompt() override { return text::kExcludePrompt; }
 };
 
+// The loader writes these into new files, which the driver then overwrites.
+struct FileHeaders : LanguageModelLoader::LocalizedStrings {
+  std::string userPhraseFileHeader() override { return ""; }
+  std::string excludedPhraseFileHeader() override { return ""; }
+};
+
+// The old loader notices its own edits by modification time only, which two
+// edits within one clock tick share. The new tree reloads after every edit.
+struct PhraseEditor : UserPhraseAdder {
+  std::shared_ptr<LanguageModelLoader> loader;
+  explicit PhraseEditor(std::shared_ptr<LanguageModelLoader> l) : loader(std::move(l)) {}
+  void addUserPhrase(const std::string_view& reading, const std::string_view& phrase) override {
+    loader->addUserPhrase(reading, phrase);
+    reload();
+  }
+  void removeUserPhrase(const std::string_view& reading, const std::string_view& phrase) override {
+    loader->removeUserPhrase(reading, phrase);
+    reload();
+  }
+  void reload() {
+    for (auto& path : {loader->userPhrasesPath(), loader->excludedPhrasesPath()}) stampFile(path);
+    loader->reloadUserModelsIfNeeded();
+  }
+};
+
 }  // namespace
 
+struct Language {
+  std::shared_ptr<LanguageModelLoader> loader;
+  std::shared_ptr<PhraseEditor> phrases;
+};
+
+std::shared_ptr<Language> openLanguage(const std::string& dataDirectory, const std::filesystem::path& userDirectory) {
+  // Read by the Win32 stand-ins that the loader locates its files with.
+  setenv("MCB_EXE_PATH", (std::filesystem::path(dataDirectory).parent_path() / "server.exe").c_str(), 1);
+  setenv("MCB_APPDATA", userDirectory.parent_path().c_str(), 1);
+  auto loader = std::make_shared<LanguageModelLoader>(std::make_unique<FileHeaders>());
+  if (!loader->getLM()->isDataModelLoaded() || loader->userDataPath() != userDirectory.string()) return nullptr;
+  auto phrases = std::make_shared<PhraseEditor>(loader);
+  return std::make_shared<Language>(Language{std::move(loader), std::move(phrases)});
+}
+
+void reloadUserFiles(Language& language) { language.loader->reloadUserModelsIfNeeded(); }
+
 std::unique_ptr<InputController> makeController(const Env& env) {
-  auto handler = std::make_shared<KeyHandler>(env.lm, env.annotator, env.phrases, std::make_unique<HandlerStrings>());
+  auto handler = std::make_shared<KeyHandler>(env.language->loader->getLM(), env.language->loader->getVariantAnnotator(),
+                                              env.language->phrases, std::make_unique<HandlerStrings>());
   handler->setCandidateUsagePath(env.usagePath);
   if (!env.dictionaryJson.empty()) handler->getDictionaryServices()->load(env.dictionaryJson);
   return std::make_unique<InputController>(handler, env.ui, std::make_unique<ControllerStrings>());
@@ -52,6 +110,8 @@ std::unique_ptr<InputController> makeController(const Env& env) {
 bool pressKey(InputController& controller, const IPC::KeyEventPayload& key) {
   return controller.handleKey(mapIpcKey(key));
 }
+
+void toggleConversion(InputController& controller, bool) { controller.toggleChineseConversion(); }
 
 std::string probeState(InputController& controller) {
   InputState* s = controller.currentState();

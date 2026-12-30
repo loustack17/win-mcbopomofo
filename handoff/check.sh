@@ -20,11 +20,8 @@ cpp() {
   (cd "$REPO/rust" && CARGO_TARGET_DIR="$W/target" cargo build --release --locked)
   rm -rf "$out"; mkdir -p "$out"; cd "$out"
   local include=(-I"$tools/shim" -iquote "$server" -I"$engine" -I"$REPO/src/Common" -I"$REPO/src/Client" -I"$server")
-  local source
-  for source in "$engine"/{McBopomofoLM,UTF8Helper,VariantAnnotator}.cpp "$tools/logstub.cpp"; do
-    g++ -std=c++17 -w "${include[@]}" -c "$source" -o "$(basename "$source" .cpp).o"
-  done
-  ar rcs libengine.a ./*.o
+  g++ -std=c++17 -w "${include[@]}" -c "$engine/UTF8Helper.cpp" -o UTF8Helper.o
+  ar rcs libengine.a UTF8Helper.o
   local libraries=("$out/libengine.a" "$W/target/release/libmcbopomofo_core.a" -ldl "$W/libicushim.a" -licuio -licui18n -licuuc)
   g++ -std=c++17 -w -o EngineTest "$engine/UTF8HelperTest.cpp" "${include[@]}" "${libraries[@]}" -lgtest_main -lgtest -lpthread
   g++ -std=c++20 -w -include "$tools/win.h" -o BugReproTest "$REPO/tests/BugReproTest.cpp" "$server"/{InputController,WindowsKeyBridge}.cpp "$tools"/{occ,dictstub}.cpp "${include[@]}" "${libraries[@]}" -lgtest -lpthread

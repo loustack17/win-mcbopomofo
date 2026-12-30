@@ -1,15 +1,13 @@
 // Everything that differs between the two trees. The driver knows only this and
 // InputController's public API.
 #pragma once
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <string>
 
 #include "InputController.h"
 #include "Ipc.h"
-#include "LanguageModelLoader.h"
-#include "McBopomofoLM.h"
-#include "VariantAnnotator.h"
 
 namespace harness {
 
@@ -31,10 +29,23 @@ inline const char* const kBoostPrompt = "boost?";
 inline const char* const kExcludePrompt = "exclude?";
 }  // namespace text
 
+// The dictionaries of a data directory with the user's files, as the tree loads
+// and edits them. Each side loads them in its own way.
+struct Language;
+// userDirectory is created, and must be named as the old tree names it.
+std::shared_ptr<Language> openLanguage(const std::string& dataDirectory, const std::filesystem::path& userDirectory);
+// What the server does on its own when it sees that a user file has changed.
+void reloadUserFiles(Language& language);
+inline const char* const kUserDirectoryName = "WinMcBopomofo";
+
+// A modification time that no other write has had, however fast they follow.
+inline void stampFile(const std::filesystem::path& path) {
+  static int stamps = 0;
+  std::filesystem::last_write_time(path, std::filesystem::file_time_type{std::chrono::seconds(++stamps)});
+}
+
 struct Env {
-  std::shared_ptr<McBopomofo::McBopomofoLM> lm;
-  std::shared_ptr<McBopomofo::VariantAnnotator> annotator;
-  std::shared_ptr<McBopomofo::UserPhraseAdder> phrases;
+  std::shared_ptr<Language> language;
   McBopomofo::UIInterface* ui = nullptr;
   std::string dictionaryJson;  // Empty: no dictionary services are loaded.
   std::filesystem::path usagePath;
@@ -42,6 +53,8 @@ struct Env {
 
 std::unique_ptr<McBopomofo::InputController> makeController(const Env& env);
 bool pressKey(McBopomofo::InputController& controller, const McBopomofo::IPC::KeyEventPayload& key);
+// As from the tray menu, which only the old tree has.
+void toggleConversion(McBopomofo::InputController& controller, bool wasEnabled);
 // The state's name, for coverage counters only; "" when the tree cannot tell.
 std::string probeState(McBopomofo::InputController& controller);
 

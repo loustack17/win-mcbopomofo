@@ -49,32 +49,44 @@ static std::map<std::string, size_t> g_count;
 static std::map<std::string, std::string> g_first;  // first place a suspicious thing was seen
 static void hit(const std::string& name) { ++g_count[name]; }
 
-static std::string writeFile(const std::filesystem::path& path, const std::string& text) {
-  std::ofstream(path, std::ios::binary) << text;
-  return path.string();
+// ---------------------------------------------------------------- user files
+static std::string readFile(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), {}};
 }
 
-struct Phrases : UserPhraseAdder {
-  McBopomofoLM* lm = nullptr;
-  std::filesystem::path directory;
-  std::string user, excluded;
-  void reload() {
-    lm->loadUserPhrases(writeFile(directory / "user.txt", user).c_str(),
-                        writeFile(directory / "excluded.txt", excluded).c_str());
-  }
-  void addUserPhrase(const std::string_view& r, const std::string_view& p) override {
-    user += std::string(p) + " " + std::string(r) + "\n";
-    g_effects += "  add " + std::string(r) + " " + std::string(p) + "\n";
-    hit("phrase-add");
-    reload();
-  }
-  void removeUserPhrase(const std::string_view& r, const std::string_view& p) override {
-    excluded += std::string(p) + " " + std::string(r) + "\n";
-    g_effects += "  remove " + std::string(r) + " " + std::string(p) + "\n";
-    hit("phrase-remove");
-    reload();
+// Written from outside, as by the user in an editor; the trees notice by the
+// modification time.
+static void writeFile(const std::filesystem::path& path, const std::string& text) {
+  std::ofstream(path, std::ios::binary) << text;
+  harness::stampFile(path);
+}
+
+struct UserFiles {
+  std::string phrases, excluded;
+  static UserFiles read(const std::filesystem::path& directory) {
+    return {readFile(directory / "user.txt"), readFile(directory / "exclude.txt")};
   }
 };
+
+// The phrase edits an event made, as the lines that are new in a file.
+static std::string addedLines(const char* what, const std::string& before, const std::string& after) {
+  std::multiset<std::string> old;
+  std::istringstream was(before), is(after);
+  std::string line, out;
+  while (std::getline(was, line)) old.insert(line);
+  while (std::getline(is, line)) {
+    const auto found = old.find(line);
+    if (found != old.end()) {
+      old.erase(found);
+      continue;
+    }
+    const size_t space = line.rfind(' ');
+    out += std::string("  ") + what + " " + line.substr(space + 1) + " " + line.substr(0, space) + "\n";
+    hit(std::string("phrase-") + what);
+  }
+  return out;
+}
 
 // The server's UI object (main.cpp).
 struct Ui : UIInterface {
@@ -199,7 +211,7 @@ static std::string describe(const Ev& e) {
 // ---------------------------------------------------------------- a session
 struct Session {
   Env env;
-  std::shared_ptr<Phrases> phrases;
+  std::filesystem::path userDirectory;
   Ui ui;
   Cfg cfg;
   std::unique_ptr<InputController> c;
@@ -209,6 +221,14 @@ struct Session {
   void start() {
     c = harness::makeController(env);
     c->setDataDirectory(dataDir);
+  }
+  // Phrases are replaced exactly while the file is there.
+  void offerReplacements(bool offered) {
+    static const std::string replacements = "\xE4\xBD\xA0 \xE5\xA6\xB3\n\xE4\xBB\x96 \xE5\xA5\xB9\n\xE7\x9A\x84 \xE5\xBE\x97\n";
+    const auto path = userDirectory / "phrases-replacement.txt";
+    if (offered) writeFile(path, replacements);
+    else std::filesystem::remove(path);
+    harness::reloadUserFiles(*env.language);
   }
   void apply(int setting) {
     switch (setting) {
@@ -239,7 +259,7 @@ struct Session {
         c->setCandidateWindowColors(colors);
         break;
       }
-      case sReplacement: env.lm->setPhraseReplacementEnabled(cfg.replacement); break;
+      case sReplacement: offerReplacements(cfg.replacement); break;
     }
   }
   void applyAll() {
@@ -251,6 +271,7 @@ struct Session {
     g_beeps = 0;
     g_marks = 0;
     consumed = false;
+    const UserFiles before = UserFiles::read(userDirectory);
     switch (e.kind) {
       case Ev::kKey: consumed = harness::pressKey(*c, e.key); break;
       case Ev::kClick: c->selectCandidate(e.a); break;
@@ -258,10 +279,16 @@ struct Session {
       case Ev::kRefresh: c->refreshUI(); break;
       case Ev::kSet: cfg.*kField[e.a] = e.b; apply(e.a); break;
       case Ev::kApplyAll: applyAll(); break;
-      case Ev::kToggle: c->toggleChineseConversion(); cfg.convert = !cfg.convert; break;
+      case Ev::kToggle: harness::toggleConversion(*c, cfg.convert); cfg.convert = !cfg.convert; break;
       case Ev::kRestart: start(); applyAll(); c->refreshUI(); break;
-      case Ev::kOddPhrase: phrases->user += e.s + "\n"; phrases->reload(); break;
+      case Ev::kOddPhrase:
+        writeFile(userDirectory / "user.txt", before.phrases + e.s + "\n");
+        harness::reloadUserFiles(*env.language);
+        return;
     }
+    const UserFiles after = UserFiles::read(userDirectory);
+    g_effects += addedLines("add", before.phrases, after.phrases);
+    g_effects += addedLines("remove", before.excluded, after.excluded);
   }
   std::string record() const {
     const IPC::StateUpdatePayload& p = ui.state;
@@ -284,7 +311,9 @@ struct Session {
       << p.candidateWindowColors.highlightBackground << "," << p.candidateWindowColors.highlightText << "\n"
       << "  candidates n=" << p.candidates.size() << " h=" << h << " [";
     for (size_t i = 0; i < p.candidates.size() && i < 10; ++i) o << p.candidates[i] << "|";
-    o << "]\n" << g_effects << "  usage=" << usage.size() << "/" << fnv(usage) << "\n";
+    const UserFiles files = UserFiles::read(userDirectory);
+    o << "]\n" << g_effects << "  usage=" << usage.size() << "/" << fnv(usage) << " user=" << files.phrases.size() << "/"
+      << fnv(files.phrases) << " excluded=" << files.excluded.size() << "/" << fnv(files.excluded) << "\n";
     return o.str();
   }
 };
@@ -676,28 +705,23 @@ struct Generator {
 // ---------------------------------------------------------------- setup
 struct World {
   std::string dir;
-  std::shared_ptr<McBopomofoLM> lm = std::make_shared<McBopomofoLM>();
-  std::shared_ptr<VariantAnnotator> annotator = std::make_shared<VariantAnnotator>();
-  std::filesystem::path temp;
+  std::filesystem::path temp, userDirectory;
+  std::shared_ptr<harness::Language> language;
   explicit World(const std::string& d) : dir(d) {
-    lm->loadLanguageModel((d + "/data.txt").c_str());
-    lm->loadAssociatedPhrasesV2((d + "/associated-phrases-v2.txt").c_str());
-    if (!annotator->loadPUAFile(d + "/bpmfvs-pua.txt") || !annotator->loadVariantsFile(d + "/bpmfvs-variants.txt")) exit(3);
     temp = std::filesystem::temp_directory_path() / ("mcb_session_" + std::to_string(getpid()));
     std::filesystem::create_directories(temp);
+    userDirectory = temp / harness::kUserDirectoryName;
+    language = harness::openLanguage(dir, userDirectory);
+    if (!language) exit(3);
   }
   ~World() { std::error_code ec; std::filesystem::remove_all(temp, ec); }
   void start(Session& s, const std::string& name, bool services) {
-    s.phrases = std::make_shared<Phrases>();
-    s.phrases->lm = lm.get();
-    s.phrases->directory = temp;
-    s.phrases->reload();
-    static const std::string replacements = "\xE4\xBD\xA0 \xE5\xA6\xB3\n\xE4\xBB\x96 \xE5\xA5\xB9\n\xE7\x9A\x84 \xE5\xBE\x97\n";
-    lm->loadPhraseReplacementMap(writeFile(temp / "replacements.txt", replacements).c_str());
+    writeFile(userDirectory / "user.txt", "");
+    writeFile(userDirectory / "exclude.txt", "");
+    s.userDirectory = userDirectory;
+    s.env.language = language;
+    s.offerReplacements(false);
     s.dataDir = dir;
-    s.env.lm = lm;
-    s.env.annotator = annotator;
-    s.env.phrases = s.phrases;
     s.env.ui = &s.ui;
     s.env.dictionaryJson = services ? dir + "/dictionary_service.json" : "";
     s.env.usagePath = temp / name;
