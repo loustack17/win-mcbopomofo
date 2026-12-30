@@ -53,18 +53,7 @@ void GiveUpAfterDeadline() {
   }).detach();
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
-  std::setvbuf(stdout, nullptr, _IONBF, 0);
-  SetConsoleOutputCP(CP_UTF8);
-  if (argc < 2 || argc > 3 ||
-      std::string_view(argv[1]) != "--delete-user-data") {
-    std::puts("usage: TypingTest --delete-user-data [part of a scenario name]");
-    return EXIT_FAILURE;
-  }
-  const std::string_view selected = argc == 3 ? argv[2] : "";
-  GiveUpAfterDeadline();
+int Run(std::string_view selected) {
   LoadLibraryW(L"msftedit.dll");
 
   const HWND home = typing_test::OpenHomeWindow();
@@ -79,4 +68,24 @@ int main(int argc, char** argv) {
   typing_test::StopServer();
   std::printf("%d scenarios, %d failed\n", runs, failures);
   return runs > 0 && failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  SetConsoleOutputCP(CP_UTF8);
+  if (argc < 2 || argc > 3 ||
+      std::string_view(argv[1]) != "--delete-user-data") {
+    std::puts("usage: TypingTest --delete-user-data [part of a scenario name]");
+    return EXIT_FAILURE;
+  }
+  const std::string_view selected = argc == 3 ? argv[2] : "";
+  GiveUpAfterDeadline();
+  try {
+    return Run(selected);
+  } catch (const std::exception& failure) {
+    std::printf("FAIL %s\n", failure.what());
+    return EXIT_FAILURE;
+  }
 }
