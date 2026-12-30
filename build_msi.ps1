@@ -102,8 +102,9 @@ function Build-Architecture([string]$Architecture, [string]$BuildRoot, [string]$
         }
         if ($Architecture -eq "x64") {
             cmake --build . --config $Configuration --target third_party/OpenCC/data/Dictionaries
+            if ($LASTEXITCODE -ne 0) { throw "OpenCC dictionary build failed" }
         }
-        cmake --build . --config $Configuration --target McBopomofoTIP McBopomofoServer McBopomofoConfig
+        cmake --build . --config $Configuration --parallel --target McBopomofoTIP McBopomofoServer McBopomofoConfig
         if ($LASTEXITCODE -ne 0) { throw "CMake build failed" }
     } finally { Pop-Location }
 }
