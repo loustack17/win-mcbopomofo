@@ -6,6 +6,8 @@
 - Switching programs no longer clears what you are typing in the new one, or moves it into the old one.
 - Leaving the punctuation list or number input no longer leaves a space or the `[數字]` label behind.
 - Number pad keys and half-width punctuation are no longer lost when nothing is being composed.
+- Pressing `` ` `` twice no longer discards the text typed before it.
+- The menu that boosts or excludes a phrase no longer starts on Cancel.
 
 ## 1.0.0-beta.10
 

@@ -198,6 +198,9 @@ class KeyHandler {
                                    const std::string& value);
 
  private:
+  // Commits what is composed and lists the special input modes.
+  void commitAndSelectFeature(const StateCallback& stateCallback);
+
   bool handleBig5(Key key, McBopomofo::InputStates::Big5* state,
                   StateCallback stateCallback,
                   KeyHandler::ErrorCallback errorCallback);

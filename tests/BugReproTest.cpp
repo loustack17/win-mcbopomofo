@@ -368,6 +368,9 @@ _punctuation_< ， -1.0
 _punctuation_list 　 -1.0
 ㄋㄧ 你 -1.0
 ㄋㄧˇ 你 -1.0
+ㄋㄧˇ-ㄏㄠˇ 你好 -1.0
+ㄋㄧˇ-ㄏㄠˇ 妳好 -2.0
+ㄏㄠˇ 好 -1.0
 )";
     lm->loadLanguageModel(
         std::make_unique<ParselessPhraseDB>(model, sizeof(model)));
@@ -418,6 +421,35 @@ TEST_F(DirectPunctuationTest, ResetInPunctuationListAloneCommitsNothing) {
   controller->reset();
   EXPECT_EQ(ui->committedString, "");
   EXPECT_EQ(ui->lastState.composingBuffer, "");
+}
+
+TEST_F(DirectPunctuationTest, SecondBacktickCommitsTheTextAndOpensFeatures) {
+  composeChinese();
+  controller->handleKey(Key::asciiKey('`', false, false));
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey('`', false, false)));
+
+  EXPECT_EQ(ui->committedString, "你");
+  EXPECT_EQ(ui->lastState.composingBuffer, "");
+  ASSERT_FALSE(ui->lastState.candidates.empty());
+  EXPECT_EQ(ui->lastState.candidates[0], "Big5 輸入");
+
+  controller->handleKey(Key::asciiKey(Key::ESC, false, false));
+  composeChinese();
+}
+
+TEST_F(DirectPunctuationTest, BoostMenuStartsOnBoost) {
+  composeChinese();
+  for (char key : {'c', 'l', '3'}) {
+    controller->handleKey(Key::asciiKey(key, false, false));
+  }
+  controller->handleKey(Key::namedKey(Key::KeyName::DOWN, false, false));
+  controller->handleKey(Key::namedKey(Key::KeyName::RIGHT, false, false));
+  ASSERT_EQ(controller->candidateIndex(), 1);
+  ASSERT_EQ(ui->lastState.candidates[1], "妳好");
+  controller->handleKey(Key::asciiKey('+', false, false));
+
+  ASSERT_EQ(ui->lastState.candidates[0], "Boost");
+  EXPECT_EQ(ui->lastState.candidateIndex, 0);
 }
 
 TEST_F(DirectPunctuationTest, SpaceCommitsPendingChineseTogether) {
