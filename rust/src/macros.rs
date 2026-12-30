@@ -217,16 +217,14 @@ mod tests {
 
     use super::*;
     use crate::icu::set_default_zone_to_utc;
-
-    /// 15 June 2026, 11:30 UTC.
-    const NOW: Timestamp = Timestamp::from_millis(1_781_523_000_000.0);
+    use crate::test_support::JUNE_2026;
 
     fn expand_at_now_in_utc(value: &str) -> String {
         static UTC: Once = Once::new();
         UTC.call_once(set_default_zone_to_utc);
         Macro::parse(value)
             .unwrap_or_else(|| panic!("unknown macro {value}"))
-            .expand(NOW)
+            .expand(JUNE_2026)
     }
 
     fn expand_macro_named(name: &str) -> String {

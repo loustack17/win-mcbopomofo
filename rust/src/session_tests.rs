@@ -1,6 +1,6 @@
 //! Behaviour of a whole session: keys and clicks in, effects and a view out.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::*;
 use crate::braille::Notation;
@@ -8,10 +8,8 @@ use crate::composed_text::OutputForm;
 use crate::dictionary::DictionaryFile;
 use crate::key::{self, KeyName};
 use crate::keyboard_layout::KeyboardLayout;
-use crate::phrase_table::TextSource;
 use crate::settings::{SelectionAction, TypingMode};
-
-const NOW: f64 = 1_657_772_432_000.0;
+use crate::test_support::{NOW, TemporaryDirectory, dictionary_from};
 
 const MODEL: &str = "\
 ㄋㄧˇ 你 -1.0
@@ -49,13 +47,10 @@ fn dictionary(model: &str) -> Dictionary {
     let mut rows: Vec<&str> = model.lines().collect();
     rows.sort_by_key(|row| row.split(' ').next());
     let text = rows.join("\n") + "\n";
-    let mut dictionary = Dictionary::default();
-    dictionary.load(DictionaryFile::Model, TextSource::Memory(text.as_bytes()));
-    dictionary.load(
-        DictionaryFile::AssociatedPhrases,
-        TextSource::Memory(ASSOCIATED.as_bytes()),
-    );
-    dictionary
+    dictionary_from(&[
+        (DictionaryFile::Model, &text),
+        (DictionaryFile::AssociatedPhrases, ASSOCIATED),
+    ])
 }
 
 fn messages() -> Messages {
@@ -109,7 +104,7 @@ fn sources<'a>(dictionary: &'a Dictionary, annotator: Option<&'a Annotator>) -> 
     Sources {
         dictionary,
         annotator,
-        now: Timestamp::from_millis(NOW),
+        now: NOW,
     }
 }
 
@@ -496,29 +491,6 @@ const USAGE_MODEL: &str = "\
 const SHI4: &str = "g4";
 const SHI4_SHI2: &str = "g4g6";
 
-struct UsageDirectory(PathBuf);
-
-impl UsageDirectory {
-    fn new(name: &str) -> Self {
-        let directory = std::env::temp_dir().join(format!(
-            "mcbopomofo-usage-測試-{}-{name}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&directory).unwrap();
-        Self(directory)
-    }
-
-    fn file(&self) -> PathBuf {
-        self.0.join("candidate-usage.txt")
-    }
-}
-
-impl Drop for UsageDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn usage_harness(path: &Path) -> Harness {
     let mut harness = Harness::new(USAGE_MODEL);
     harness.session.set_usage_path(Some(path.to_owned()));
@@ -544,7 +516,7 @@ fn pick(harness: &mut Harness, keys: &str, value: &str, times: usize) {
 
 #[test]
 fn a_frequent_candidate_moves_up_after_its_second_selection() {
-    let directory = UsageDirectory::new("frequent");
+    let directory = TemporaryDirectory::new();
     let mut harness = usage_harness(&directory.file());
     assert_eq!(offered(&mut harness, SHI4), ["是", "事", "市"]);
     pick(&mut harness, SHI4, "市", 1);
@@ -555,7 +527,7 @@ fn a_frequent_candidate_moves_up_after_its_second_selection() {
 
 #[test]
 fn a_higher_count_ranks_first() {
-    let directory = UsageDirectory::new("higher");
+    let directory = TemporaryDirectory::new();
     let mut harness = usage_harness(&directory.file());
     pick(&mut harness, SHI4, "市", 2);
     pick(&mut harness, SHI4, "事", 3);
@@ -564,7 +536,7 @@ fn a_higher_count_ranks_first() {
 
 #[test]
 fn usage_reorders_only_within_the_same_length() {
-    let directory = UsageDirectory::new("length");
+    let directory = TemporaryDirectory::new();
     let mut harness = usage_harness(&directory.file());
     pick(&mut harness, SHI4, "市", 3);
     assert_eq!(
@@ -580,7 +552,7 @@ fn usage_reorders_only_within_the_same_length() {
 
 #[test]
 fn usage_counts_survive_a_restart() {
-    let directory = UsageDirectory::new("restart");
+    let directory = TemporaryDirectory::new();
     pick(&mut usage_harness(&directory.file()), SHI4, "市", 2);
     let mut restarted = usage_harness(&directory.file());
     assert_eq!(offered(&mut restarted, SHI4), ["市", "是", "事"]);
@@ -588,7 +560,7 @@ fn usage_counts_survive_a_restart() {
 
 #[test]
 fn disabled_usage_ordering_neither_reorders_nor_records() {
-    let directory = UsageDirectory::new("disabled");
+    let directory = TemporaryDirectory::new();
     let mut harness = usage_harness(&directory.file());
     pick(&mut harness, SHI4, "市", 2);
     harness.set(|settings| settings.orders_by_usage = false);
@@ -600,7 +572,7 @@ fn disabled_usage_ordering_neither_reorders_nor_records() {
 
 #[test]
 fn tab_cycling_is_not_recorded() {
-    let directory = UsageDirectory::new("tab");
+    let directory = TemporaryDirectory::new();
     let mut harness = usage_harness(&directory.file());
     for _ in 0..4 {
         harness.type_from_start(SHI4);
@@ -611,7 +583,7 @@ fn tab_cycling_is_not_recorded() {
 
 #[test]
 fn deleting_the_usage_file_clears_the_counts() {
-    let directory = UsageDirectory::new("delete");
+    let directory = TemporaryDirectory::new();
     let mut harness = usage_harness(&directory.file());
     pick(&mut harness, SHI4, "市", 5);
     std::fs::remove_file(directory.file()).unwrap();
@@ -1348,6 +1320,17 @@ fn editing_keys_move_delete_and_insert_at_the_cursor() {
 }
 
 #[test]
+fn either_deletion_key_removes_a_tone_typed_on_its_own() {
+    for deletion in [key::BACKSPACE, key::DELETE] {
+        let mut harness = Harness::new(MODEL);
+        harness.keys("3");
+        assert_eq!(harness.text(), "ˇ");
+        harness.press(character(deletion));
+        assert_eq!((harness.beeps, harness.text()), (0, String::new()));
+    }
+}
+
+#[test]
 fn opening_candidates_steps_back_from_the_end_only_when_the_cursor_follows() {
     for (moves_cursor, at_end, cursor) in [
         (true, true, 3),
@@ -1441,6 +1424,22 @@ fn only_a_phrase_shown_as_the_dictionary_has_it_can_be_edited() {
     assert_eq!(harness.candidates(), ["，", "〈"]);
     harness.press(character(b'?'));
     assert_eq!(harness.candidates(), ["，", "〈"]);
+    assert_eq!(harness.beeps, 0);
+}
+
+#[test]
+fn a_symbol_of_the_number_pad_can_be_neither_looked_up_nor_edited() {
+    let model = format!("{}_numpad_- － -1.0\n_numpad_- - -2.0\n", symbol_model());
+    let mut harness = Harness::new(&model);
+    harness.session.set_services(vec!["A".to_owned()]);
+    // The number pad types only into a composition.
+    harness.keys(NI);
+    harness.press(number_pad(b'-'));
+    harness.press(character(key::SPACE));
+    for &code in b"?+-" {
+        harness.press(character(code));
+        assert_eq!(harness.candidates(), ["－", "-"], "{}", char::from(code));
+    }
     assert_eq!(harness.beeps, 0);
 }
 
@@ -1545,8 +1544,11 @@ fn configuring_redraws_only_when_a_reading_is_dropped() {
 
 #[test]
 fn a_usage_count_that_cannot_be_saved_is_reported() {
-    let directory = UsageDirectory::new("unsaved");
-    for (path, is_reported) in [(directory.file(), false), (directory.0.clone(), true)] {
+    let directory = TemporaryDirectory::new();
+    for (path, is_reported) in [
+        (directory.file(), false),
+        (directory.path().to_owned(), true),
+    ] {
         let mut harness = usage_harness(&path);
         pick(&mut harness, SHI4, "市", 1);
         assert_eq!(

@@ -44,7 +44,7 @@ impl ObservationKey {
         let mut context = walk.nodes()[..index]
             .iter()
             .rev()
-            .take_while(|node| !is_punctuation(node))
+            .take_while(|node| !node.is_symbol())
             .map(current_word);
         let previous = context.next();
         let anterior = context.next();
@@ -60,15 +60,11 @@ fn current_word(node: &WalkedNode) -> Word {
     Word::new(&node.reading, &node.value)
 }
 
-fn is_punctuation(node: &WalkedNode) -> bool {
-    node.reading.starts_with('_')
-}
-
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Choice {
     count: usize,
     timestamp: f64,
-    kind: Option<OverrideKind>,
+    kind: OverrideKind,
 }
 
 #[derive(Debug, Default)]
@@ -148,10 +144,17 @@ impl UserOverrideModel {
         let observation = self.observations.entry(key).or_default();
         observation.last_observed = self.observation_count;
         observation.count += 1;
-        let choice = observation.choices.entry(value.to_owned()).or_default();
+        let choice = observation
+            .choices
+            .entry(value.to_owned())
+            .or_insert(Choice {
+                count: 0,
+                timestamp,
+                kind,
+            });
         choice.count += 1;
         choice.timestamp = timestamp;
-        choice.kind = Some(kind);
+        choice.kind = kind;
         self.forget_beyond_capacity();
     }
 
@@ -177,7 +180,10 @@ impl UserOverrideModel {
             let score = self.score(choice, observation.count, timestamp);
             if score > best_score {
                 best_score = score;
-                best = choice.kind.map(|kind| Suggestion { value, kind });
+                best = Some(Suggestion {
+                    value,
+                    kind: choice.kind,
+                });
             }
         }
         best
@@ -200,7 +206,7 @@ mod tests {
     use crate::reading_grid::ReadingGrid;
     use crate::test_language_model::SampleModel;
 
-    const NOW: f64 = 1_657_772_432.0;
+    const NOW: f64 = crate::test_support::NOW.seconds();
     const CAPACITY: usize = 5;
     const HALF_LIFE: f64 = 5400.0;
 

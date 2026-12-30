@@ -2,6 +2,7 @@
 
 use std::ops::Range;
 
+use crate::completions::{Completion, Word};
 use crate::features::FEATURES;
 use crate::reading_grid::Candidate;
 
@@ -83,6 +84,13 @@ pub enum List {
 }
 
 impl List {
+    pub fn words_of(&self, kind: WordListKind) -> Option<&WordList> {
+        match self {
+            Self::Words(words) if words.kind == kind => Some(words),
+            _ => None,
+        }
+    }
+
     /// The number of its items. `services` is the number of dictionaries.
     pub fn length(&self, services: usize) -> usize {
         match self {
@@ -137,6 +145,26 @@ pub struct Choice {
     pub raw_value: String,
 }
 
+impl Choice {
+    pub fn word(&self) -> Word<'_> {
+        Word {
+            reading: &self.reading,
+            value: &self.value,
+        }
+    }
+}
+
+/// Phrases show their value as the dictionary has it.
+impl From<Completion> for Choice {
+    fn from(completion: Completion) -> Self {
+        Self {
+            raw_value: completion.value.clone(),
+            reading: completion.reading,
+            value: completion.value,
+        }
+    }
+}
+
 impl From<Candidate<'_>> for Choice {
     fn from(candidate: Candidate) -> Self {
         Self {
@@ -165,8 +193,8 @@ pub struct WordList {
 pub struct AssociatedList {
     /// The reading before which the prefix ends.
     pub position: usize,
-    pub prefix_reading: String,
-    pub prefix_value: String,
+    /// The word before the position, which the phrases continue.
+    pub prefix: Completion,
     pub phrases: Vec<Choice>,
     /// Offered unasked, showing the first phrase only.
     pub is_hint: bool,

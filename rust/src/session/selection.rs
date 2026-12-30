@@ -1,7 +1,7 @@
 //! Selecting an item of the shown list, by key or by click.
 
 use super::{Effect, Session, Sources};
-use crate::completions::{self, Word};
+use crate::completions;
 use crate::composition::CursorAfterChoice;
 use crate::features::{self, FEATURES, Feature};
 use crate::state::{AssociatedList, Choice, Entry, List, Panel, PhraseAction, PhraseMenu, State};
@@ -46,7 +46,7 @@ impl Session {
 
     fn choose_word(&mut self, at: Sources, choice: &Choice, original_cursor: usize) {
         if self.settings.is_plain_bopomofo() {
-            self.commit_word(choice);
+            self.commit(choice.value.clone());
             self.offer_follow_ups(at, choice);
             return;
         }
@@ -69,22 +69,9 @@ impl Session {
         self.offer_hint(at);
     }
 
-    /// Plain Bopomofo commits each word as it is chosen.
-    pub(super) fn commit_word(&mut self, choice: &Choice) {
-        self.composition.clear();
-        self.commit(choice.value.clone());
-    }
-
     fn complete_phrase(&mut self, at: Sources, associated: &AssociatedList, index: usize) {
-        let phrase = &associated.phrases[index];
-        let prefix = Word {
-            reading: &associated.prefix_reading,
-            value: &associated.prefix_value,
-        };
-        let phrase = Word {
-            reading: &phrase.reading,
-            value: &phrase.value,
-        };
+        let prefix = associated.prefix.word();
+        let phrase = associated.phrases[index].word();
         let position = associated.position;
         completions::insert(&mut self.composition, at.words(), position, prefix, phrase);
         self.show_inputting(at);

@@ -37,7 +37,7 @@ impl Session {
 
     /// The highlight stays while the new candidates reach that far.
     fn show_typed(&mut self, at: Sources, mode: InputMode, typed: String, highlight: usize) {
-        let candidates = mode.candidates(at.dictionary, &typed, || at.now);
+        let candidates = mode.candidates(at.dictionary, &typed, at.now);
         let highlight = if highlight < candidates.len() {
             highlight
         } else {

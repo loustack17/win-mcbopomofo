@@ -15,8 +15,6 @@ const SEPARATOR: &str = "-";
 const OVERRIDING_SCORE: f64 = 42.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(C)]
-#[allow(dead_code, reason = "C++ names the variants")]
 pub enum OverrideKind {
     /// The walk almost always goes through the node.
     WithHighScore,
@@ -73,7 +71,7 @@ impl Node {
         if unigrams.is_empty() {
             return None;
         }
-        unigrams.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal));
+        unigrams.sort_by(|a, b| b.score.total_cmp(&a.score));
         Some(Self {
             reading,
             unigrams,

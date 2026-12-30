@@ -7,7 +7,7 @@
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};
 
-use crate::annotation::{AnnotationDatabase, Annotator};
+use crate::annotation::{AnnotationDatabase, AnnotationUse, Annotator};
 use crate::braille::Notation;
 use crate::composed_text::OutputForm;
 use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
@@ -16,7 +16,7 @@ use crate::key::{Key, KeyName};
 use crate::keyboard_layout::KeyboardLayout;
 use crate::messages::Messages;
 use crate::phrase_table::TextSource;
-use crate::session::{Effect, SelectionStyle, Session, Sources};
+use crate::session::{Effect, SelectionStyle, Session, Sources, View};
 use crate::settings::{SelectionAction, SessionSettings, TypingMode};
 
 #[repr(C)]
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn mcb_dictionary_unigrams(
     // SAFETY: The caller upholds the module contract.
     let (dictionary, reading) = unsafe { (&*dictionary, reading.as_str()) };
     let Some(reading) = reading else { return };
-    for unigram in dictionary.unigrams(reading, Timestamp::now) {
+    for unigram in dictionary.unigrams(reading, Timestamp::now()) {
         receiver.send(&unigram);
     }
 }
@@ -233,7 +233,7 @@ pub unsafe extern "C" fn mcb_dictionary_has_unigrams(
 ) -> bool {
     // SAFETY: The caller upholds the module contract.
     let (dictionary, reading) = unsafe { (&*dictionary, reading.as_str()) };
-    reading.is_some_and(|reading| dictionary.has_unigrams(reading, Timestamp::now))
+    reading.is_some_and(|reading| dictionary.has_unigrams(reading, Timestamp::now()))
 }
 
 #[unsafe(no_mangle)]
@@ -293,8 +293,8 @@ pub unsafe extern "C" fn mcb_annotator_annotate(
     };
     receiver.send(&annotation.text);
     AnnotationFlags {
-        has_variant_selector: annotation.has_variant_selector,
-        has_pua: annotation.has_pua,
+        has_variant_selector: annotation.used >= AnnotationUse::VariantSelector,
+        has_pua: annotation.used == AnnotationUse::Pua,
     }
 }
 
@@ -449,6 +449,32 @@ pub struct FfiEffect {
     service: usize,
 }
 
+impl From<&Effect> for FfiEffect {
+    /// Borrows the texts of the effect.
+    fn from(effect: &Effect) -> Self {
+        let (kind, reading, text, service) = match effect {
+            Effect::ClearUi => (FfiEffectKind::ClearUi, "", "", 0),
+            Effect::Redraw => (FfiEffectKind::Redraw, "", "", 0),
+            Effect::Commit(text) => (FfiEffectKind::Commit, "", &**text, 0),
+            Effect::Beep => (FfiEffectKind::Beep, "", "", 0),
+            Effect::AddUserPhrase { reading, phrase } => {
+                (FfiEffectKind::AddUserPhrase, &**reading, &**phrase, 0)
+            }
+            Effect::ExcludeUserPhrase { reading, phrase } => {
+                (FfiEffectKind::ExcludeUserPhrase, &**reading, &**phrase, 0)
+            }
+            Effect::LookUp { service, phrase } => (FfiEffectKind::LookUp, "", &**phrase, *service),
+            Effect::UsageNotSaved => (FfiEffectKind::UsageNotSaved, "", "", 0),
+        };
+        Self {
+            kind,
+            reading: Utf8Slice::new(reading),
+            text: Utf8Slice::new(text),
+            service,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct EffectReceiver {
@@ -460,30 +486,8 @@ impl EffectReceiver {
     /// Called only once the session is no longer borrowed.
     fn send_all(self, effects: &[Effect]) {
         for effect in effects {
-            let (kind, reading, text, service) = match effect {
-                Effect::ClearUi => (FfiEffectKind::ClearUi, "", "", 0),
-                Effect::Redraw => (FfiEffectKind::Redraw, "", "", 0),
-                Effect::Commit(text) => (FfiEffectKind::Commit, "", &**text, 0),
-                Effect::Beep => (FfiEffectKind::Beep, "", "", 0),
-                Effect::AddUserPhrase { reading, phrase } => {
-                    (FfiEffectKind::AddUserPhrase, &**reading, &**phrase, 0)
-                }
-                Effect::ExcludeUserPhrase { reading, phrase } => {
-                    (FfiEffectKind::ExcludeUserPhrase, &**reading, &**phrase, 0)
-                }
-                Effect::LookUp { service, phrase } => {
-                    (FfiEffectKind::LookUp, "", &**phrase, *service)
-                }
-                Effect::UsageNotSaved => (FfiEffectKind::UsageNotSaved, "", "", 0),
-            };
-            let effect = FfiEffect {
-                kind,
-                reading: Utf8Slice::new(reading),
-                text: Utf8Slice::new(text),
-                service,
-            };
             // SAFETY: Only C callers bound by the module contract build receivers.
-            unsafe { (self.receive)(self.context, effect) };
+            unsafe { (self.receive)(self.context, effect.into()) };
         }
     }
 }
@@ -504,6 +508,26 @@ pub struct FfiView {
     force_vertical: bool,
 }
 
+impl FfiView {
+    /// Borrows the texts of the view, which are all but its candidates.
+    fn new(view: &View) -> Self {
+        let (mark_start, mark_end) = view.mark.as_ref().map_or((-1, -1), |mark| {
+            (ui_position(mark.start), ui_position(mark.end))
+        });
+        Self {
+            text: Utf8Slice::new(&view.text),
+            cursor: ui_position(view.cursor),
+            tooltip: Utf8Slice::new(view.tooltip),
+            hint: Utf8Slice::new(view.hint),
+            mark_start,
+            mark_end,
+            highlight: view.highlight.map_or(-1, ui_position),
+            selection_style: view.selection_style,
+            force_vertical: view.force_vertical,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ViewReceiver {
@@ -511,14 +535,23 @@ pub struct ViewReceiver {
     context: *mut c_void,
 }
 
-/// `annotator` may be null.
-unsafe fn sources<'a>(dictionary: *const Dictionary, annotator: *const Annotator) -> Sources<'a> {
-    // SAFETY: The caller upholds the module contract.
-    unsafe {
-        Sources {
-            dictionary: &*dictionary,
-            annotator: annotator.as_ref(),
-            now: Timestamp::now(),
+/// What a session call reads. `annotator` may be null.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FfiSources {
+    dictionary: *const Dictionary,
+    annotator: *const Annotator,
+}
+
+impl FfiSources {
+    unsafe fn read<'a>(self) -> Sources<'a> {
+        // SAFETY: The caller upholds the module contract.
+        unsafe {
+            Sources {
+                dictionary: &*self.dictionary,
+                annotator: self.annotator.as_ref(),
+                now: Timestamp::now(),
+            }
         }
     }
 }
@@ -541,14 +574,12 @@ pub unsafe extern "C" fn mcb_session_free(session: *mut Session) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_configure(
     session: *mut Session,
-    dictionary: *const Dictionary,
-    annotator: *const Annotator,
+    sources: FfiSources,
     settings: FfiSettings,
     receiver: EffectReceiver,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let effects =
-        unsafe { (*session).configure(sources(dictionary, annotator), session_settings(settings)) };
+    let effects = unsafe { (*session).configure(sources.read(), session_settings(settings)) };
     receiver.send_all(&effects);
 }
 
@@ -600,14 +631,12 @@ pub unsafe extern "C" fn mcb_session_set_usage_path(session: *mut Session, path:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_press(
     session: *mut Session,
-    dictionary: *const Dictionary,
-    annotator: *const Annotator,
+    sources: FfiSources,
     key: FfiKey,
     receiver: EffectReceiver,
 ) -> bool {
     // SAFETY: The caller upholds the module contract.
-    let (consumed, effects) =
-        unsafe { (*session).press(sources(dictionary, annotator), key.into()) };
+    let (consumed, effects) = unsafe { (*session).press(sources.read(), key.into()) };
     receiver.send_all(&effects);
     consumed
 }
@@ -615,25 +644,23 @@ pub unsafe extern "C" fn mcb_session_press(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_select(
     session: *mut Session,
-    dictionary: *const Dictionary,
-    annotator: *const Annotator,
+    sources: FfiSources,
     index: usize,
     receiver: EffectReceiver,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let effects = unsafe { (*session).select(sources(dictionary, annotator), index) };
+    let effects = unsafe { (*session).select(sources.read(), index) };
     receiver.send_all(&effects);
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mcb_session_reset(
     session: *mut Session,
-    dictionary: *const Dictionary,
-    annotator: *const Annotator,
+    sources: FfiSources,
     receiver: EffectReceiver,
 ) {
     // SAFETY: The caller upholds the module contract.
-    let effects = unsafe { (*session).reset(sources(dictionary, annotator)) };
+    let effects = unsafe { (*session).reset(sources.read()) };
     receiver.send_all(&effects);
 }
 
@@ -646,22 +673,8 @@ pub unsafe extern "C" fn mcb_session_view(
 ) {
     // SAFETY: The caller upholds the module contract.
     let view = unsafe { &*session }.view();
-    let (mark_start, mark_end) = view.mark.as_ref().map_or((-1, -1), |mark| {
-        (ui_position(mark.start), ui_position(mark.end))
-    });
-    let shown = FfiView {
-        text: Utf8Slice::new(&view.text),
-        cursor: ui_position(view.cursor),
-        tooltip: Utf8Slice::new(view.tooltip),
-        hint: Utf8Slice::new(view.hint),
-        mark_start,
-        mark_end,
-        highlight: view.highlight.map_or(-1, ui_position),
-        selection_style: view.selection_style,
-        force_vertical: view.force_vertical,
-    };
     // SAFETY: Only C callers bound by the module contract build receivers.
-    unsafe { (receiver.receive)(receiver.context, shown) };
+    unsafe { (receiver.receive)(receiver.context, FfiView::new(&view)) };
     for candidate in view.candidates {
         candidates.send(candidate);
     }

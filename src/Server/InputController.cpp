@@ -102,17 +102,17 @@ IPC::CandidateSelectionStyle ToSelectionStyle(McbSelectionStyle style) {
   return IPC::CandidateSelectionStyle::kStandard;
 }
 
-std::string ToString(McbUtf8Slice text) { return {text.data, text.length}; }
+void LogOpenccFile(const char* kind, const std::filesystem::path& path) {
+  FCITX_MCBOPOMOFO_INFO() << "OpenCC " << kind << " path: " << path.string()
+                          << ", exists: " << std::filesystem::exists(path);
+}
 
-struct Effect {
-  McbEffectKind kind;
-  std::string reading;
-  std::string text;
-  size_t service;
-};
-
-const void* HandleOf(const std::shared_ptr<VariantAnnotator>& annotator) {
-  return annotator != nullptr ? annotator->handle() : nullptr;
+void LogOpenccFiles(const std::filesystem::path& openccDir) {
+  LogOpenccFile("config", openccDir / "tw2s.json");
+  for (const char* name : {"TSPhrases.ocd2", "TSCharacters.ocd2",
+                           "TWVariantsRev.ocd2", "TWVariantsRevPhrases.ocd2"}) {
+    LogOpenccFile("dictionary", openccDir / name);
+  }
 }
 
 }  // namespace
@@ -145,51 +145,37 @@ InputController::InputController(
 
 void InputController::setDataDirectory(const std::filesystem::path& dataDir) {
   try {
-    std::filesystem::path openccPath = dataDir / "opencc" / "tw2s.json";
-    std::array<std::filesystem::path, 4> openccRequiredFiles = {
-        dataDir / "opencc" / "TSPhrases.ocd2",
-        dataDir / "opencc" / "TSCharacters.ocd2",
-        dataDir / "opencc" / "TWVariantsRev.ocd2",
-        dataDir / "opencc" / "TWVariantsRevPhrases.ocd2",
-    };
-
+    const std::filesystem::path openccDir = dataDir / "opencc";
+    LogOpenccFiles(openccDir);
+    const std::string configPath = (openccDir / "tw2s.json").string();
+    openccConverter_ = std::make_unique<opencc::SimpleConverter>(configPath);
     FCITX_MCBOPOMOFO_INFO()
-        << "OpenCC config path: " << openccPath.string()
-        << ", exists: " << std::filesystem::exists(openccPath);
-    for (const auto& path : openccRequiredFiles) {
-      FCITX_MCBOPOMOFO_INFO() << "OpenCC dictionary path: " << path.string()
-                              << ", exists: " << std::filesystem::exists(path);
-    }
-
-    openccConverter_ =
-        std::make_unique<opencc::SimpleConverter>(openccPath.string());
-    FCITX_MCBOPOMOFO_INFO()
-        << "OpenCC initialized successfully from " << openccPath.string();
-
-    if (lm_) {
-      lm_->setExternalConverter([this](const std::string& input) {
-        if (openccConverter_) {
-          return openccConverter_->Convert(input);
-        }
-        return input;
-      });
-      // We disable it by default. The user will toggle it via the tray menu.
-      setChineseConversionEnabled(false);
-      FCITX_MCBOPOMOFO_INFO()
-          << "Chinese conversion is available; default state is disabled.";
-    }
+        << "OpenCC initialized successfully from " << configPath;
+    offerChineseConversion_();
   } catch (const std::exception& e) {
     FCITX_MCBOPOMOFO_ERROR() << "Failed to initialize OpenCC: " << e.what();
     openccConverter_.reset();
   }
 }
 
-void InputController::toggleChineseConversion() {
-  setChineseConversionEnabled(!chineseConversionEnabled_);
+void InputController::offerChineseConversion_() {
+  if (!lm_) {
+    return;
+  }
+  lm_->setExternalConverter([this](const std::string& input) {
+    if (openccConverter_) {
+      return openccConverter_->Convert(input);
+    }
+    return input;
+  });
+  // We disable it by default. The user will toggle it via the tray menu.
+  setChineseConversionEnabled(false);
+  FCITX_MCBOPOMOFO_INFO()
+      << "Chinese conversion is available; default state is disabled.";
 }
 
-bool InputController::isChineseConversionEnabled() const {
-  return chineseConversionEnabled_;
+void InputController::toggleChineseConversion() {
+  setChineseConversionEnabled(!chineseConversionEnabled_);
 }
 
 void InputController::setChineseConversionEnabled(bool enabled) {
@@ -217,17 +203,15 @@ void InputController::loadDictionaryServices(const std::string& jsonPath) {
 bool InputController::handleKey(const Key& key) {
   bool consumed = false;
   deliver_([&](McbEffectReceiver receiver) {
-    consumed = mcb_session_press(session_.get(), lm_->dictionary(),
-                                 HandleOf(variantAnnotator_), ToRustKey(key),
-                                 receiver);
+    consumed =
+        mcb_session_press(session_.get(), sources_(), ToRustKey(key), receiver);
   });
   return consumed;
 }
 
 void InputController::reset() {
   deliver_([&](McbEffectReceiver receiver) {
-    mcb_session_reset(session_.get(), lm_->dictionary(),
-                      HandleOf(variantAnnotator_), receiver);
+    mcb_session_reset(session_.get(), sources_(), receiver);
   });
 }
 
@@ -236,10 +220,14 @@ void InputController::selectCandidate(int index) {
     return;
   }
   deliver_([&](McbEffectReceiver receiver) {
-    mcb_session_select(session_.get(), lm_->dictionary(),
-                       HandleOf(variantAnnotator_), static_cast<size_t>(index),
+    mcb_session_select(session_.get(), sources_(), static_cast<size_t>(index),
                        receiver);
   });
+}
+
+McbSources InputController::sources_() const {
+  return {lm_->dictionary(),
+          variantAnnotator_ != nullptr ? variantAnnotator_->handle() : nullptr};
 }
 
 void InputController::deliver_(
@@ -255,37 +243,42 @@ void InputController::deliver_(
   // The view is that of the last state, so one update after the rest is enough.
   bool redraw = false;
   for (const auto& effect : effects) {
-    switch (effect.kind) {
-      case kMcbClearUi:
-        if (ui_) ui_->reset();
-        break;
-      case kMcbRedraw:
-        redraw = true;
-        break;
-      case kMcbCommit:
-        if (ui_) ui_->commitString(effect.text);
-        break;
-      case kMcbBeep:
-        if (beepOnError_) {
-          MessageBeep(MB_ICONHAND);
-        }
-        break;
-      case kMcbAddUserPhrase:
-        userPhraseAdder_->addUserPhrase(effect.reading, effect.text);
-        break;
-      case kMcbExcludeUserPhrase:
-        userPhraseAdder_->removeUserPhrase(effect.reading, effect.text);
-        break;
-      case kMcbLookUp:
-        dictionaryServices_.lookup(effect.text, effect.service);
-        break;
-      case kMcbUsageNotSaved:
-        FCITX_MCBOPOMOFO_WARN() << "Failed to save candidate usage";
-        break;
-    }
+    redraw = redraw || effect.kind == kMcbRedraw;
+    perform_(effect);
   }
   if (redraw) {
-    notifyUI_();
+    refreshUI();
+  }
+}
+
+void InputController::perform_(const Effect& effect) {
+  switch (effect.kind) {
+    case kMcbClearUi:
+      if (ui_) ui_->reset();
+      break;
+    case kMcbRedraw:
+      // Left to deliver_.
+      break;
+    case kMcbCommit:
+      if (ui_) ui_->commitString(effect.text);
+      break;
+    case kMcbBeep:
+      if (beepOnError_) {
+        MessageBeep(MB_ICONHAND);
+      }
+      break;
+    case kMcbAddUserPhrase:
+      userPhraseAdder_->addUserPhrase(effect.reading, effect.text);
+      break;
+    case kMcbExcludeUserPhrase:
+      userPhraseAdder_->removeUserPhrase(effect.reading, effect.text);
+      break;
+    case kMcbLookUp:
+      dictionaryServices_.lookup(effect.text, effect.service);
+      break;
+    case kMcbUsageNotSaved:
+      FCITX_MCBOPOMOFO_WARN() << "Failed to save candidate usage";
+      break;
   }
 }
 
@@ -293,115 +286,92 @@ void InputController::applySettings_() {
   settings_.selectionKeys = ToSlice(candidateKeys_);
   settings_.pageSize = static_cast<size_t>(candidateKeysCount_);
   deliver_([&](McbEffectReceiver receiver) {
-    mcb_session_configure(session_.get(), lm_->dictionary(),
-                          HandleOf(variantAnnotator_), settings_, receiver);
+    mcb_session_configure(session_.get(), sources_(), settings_, receiver);
   });
 }
 
 void InputController::setInputMode(InputMode mode) {
-  settings_.typingMode =
-      mode == InputMode::PlainBopomofo ? kMcbPlainBopomofo : kMcbMcBopomofo;
-  applySettings_();
+  change_(settings_.typingMode, mode == InputMode::PlainBopomofo
+                                    ? kMcbPlainBopomofo
+                                    : kMcbMcBopomofo);
 }
 
 void InputController::setKeyboardLayout(KeyboardLayout layout) {
-  settings_.layout = static_cast<McbKeyboardLayout>(layout);
-  applySettings_();
+  change_(settings_.layout, static_cast<McbKeyboardLayout>(layout));
 }
 
 void InputController::setSelectPhraseAfterCursorAsCandidate(bool flag) {
-  settings_.selectsAfterCursor = flag;
-  applySettings_();
+  change_(settings_.selectsAfterCursor, flag);
 }
 
 void InputController::setMoveCursorAfterSelection(bool flag) {
-  settings_.movesCursorAfterSelection = flag;
-  applySettings_();
+  change_(settings_.movesCursorAfterSelection, flag);
 }
 
 void InputController::setPutLowercaseLettersToComposingBuffer(bool flag) {
-  settings_.composesUppercaseLetters = flag;
-  applySettings_();
+  change_(settings_.composesUppercaseLetters, flag);
 }
 
 void InputController::setEscKeyClearsEntireComposingBuffer(bool flag) {
-  settings_.escapeClearsAll = flag;
-  applySettings_();
+  change_(settings_.escapeClearsAll, flag);
 }
 
 void InputController::setShiftEnterEnabled(bool flag) {
-  settings_.shiftEnterOffersPhrases = flag;
-  applySettings_();
+  change_(settings_.shiftEnterOffersPhrases, flag);
 }
 
 void InputController::setAssociatedPhrasesEnabled(bool enabled) {
-  settings_.offersAssociatedPhrases = enabled;
-  applySettings_();
+  change_(settings_.offersAssociatedPhrases, enabled);
 }
 
 void InputController::setHalfWidthPunctuationEnabled(bool enabled) {
-  settings_.halfWidthPunctuation = enabled;
-  applySettings_();
+  change_(settings_.halfWidthPunctuation, enabled);
 }
 
 void InputController::setBopomofoFontAnnotationSupportEnabled(bool enabled) {
-  settings_.fontAnnotation = enabled;
-  applySettings_();
+  change_(settings_.fontAnnotation, enabled);
 }
 
 void InputController::setRepeatedPunctuationToSelectCandidateEnabled(
     bool enabled) {
-  settings_.repeatedPunctuationCycles = enabled;
-  applySettings_();
+  change_(settings_.repeatedPunctuationCycles, enabled);
 }
 
 void InputController::setCandidateUsageOrderEnabled(bool enabled) {
-  settings_.ordersByUsage = enabled;
-  applySettings_();
+  change_(settings_.ordersByUsage, enabled);
 }
 
 void InputController::setChooseCandidateUsingSpace(bool enabled) {
-  settings_.spaceChoosesCandidates = enabled;
-  applySettings_();
+  change_(settings_.spaceChoosesCandidates, enabled);
 }
 
 void InputController::setCandidateWindowVertical(bool vertical) {
-  settings_.verticalWindow = vertical;
-  applySettings_();
+  change_(settings_.verticalWindow, vertical);
 }
 
 void InputController::setCtrlEnterKeyBehavior(KeyHandlerCtrlEnter behavior) {
-  settings_.ctrlEnter = ToRustCtrlEnter(behavior);
-  applySettings_();
+  change_(settings_.ctrlEnter, ToRustCtrlEnter(behavior));
 }
 
 void InputController::setCandidateKeys(const std::string& keys) {
-  if (keys == "123456789" || keys == "asdfghjkl" || keys == "asdfzxcvb") {
-    candidateKeys_ = keys;
-  } else {
-    candidateKeys_ = "123456789";
-  }
-  applySettings_();
+  const bool isOffered =
+      keys == kDigitKeys || keys == kHomeRowKeys || keys == kBottomRowKeys;
+  change_(candidateKeys_, isOffered ? keys : std::string(kDigitKeys));
 }
 
 void InputController::setCandidateKeysCount(int count) {
-  if (count >= 4 && count <= 9) {
-    candidateKeysCount_ = count;
-  } else {
-    candidateKeysCount_ = 9;
-  }
-  applySettings_();
+  const bool isOffered = count >= kFewestKeys && count <= kMostKeys;
+  change_(candidateKeysCount_, isOffered ? count : kMostKeys);
 }
 
 void InputController::setSelectionAction(const std::string& action) {
+  McbSelectionAction selectionAction = kMcbSelectionActionNone;
   if (action == "JK") {
-    settings_.selectionAction = kMcbSelectionActionJk;
+    selectionAction = kMcbSelectionActionJk;
   } else if (action == "HL") {
-    settings_.selectionAction = kMcbSelectionActionHl;
-  } else {
-    settings_.selectionAction = kMcbSelectionActionNone;
+    selectionAction = kMcbSelectionActionHl;
   }
-  applySettings_();
+  change_(settings_.selectionAction, selectionAction);
 }
 
 void InputController::setCandidateWindowColors(
@@ -409,16 +379,14 @@ void InputController::setCandidateWindowColors(
   candidateWindowColors_ = candidateWindowColors;
 }
 
-void InputController::refreshUI() { notifyUI_(); }
-
-int InputController::candidateIndex() const {
-  return buildStateUpdatePayload_().candidateIndex;
-}
-
-void InputController::notifyUI_() {
+void InputController::refreshUI() {
   if (ui_) {
     ui_->update(buildStateUpdatePayload_());
   }
+}
+
+int InputController::candidateIndex() const {
+  return buildStateUpdatePayload_().candidateIndex;
 }
 
 IPC::StateUpdatePayload InputController::buildStateUpdatePayload_() const {

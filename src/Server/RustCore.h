@@ -231,13 +231,17 @@ struct McbViewReceiver {
   void* context;
 };
 
-// One input session: the composition, the settings and what is on screen. The
-// annotator may be null.
+// What a session call reads. The annotator may be null.
+struct McbSources {
+  const void* dictionary;
+  const void* annotator;
+};
+
+// One input session: the composition, the settings and what is on screen.
 void* mcb_session_new();
 void mcb_session_free(void* session);
-void mcb_session_configure(void* session, const void* dictionary,
-                           const void* annotator, McbSettings settings,
-                           McbEffectReceiver receiver);
+void mcb_session_configure(void* session, McbSources sources,
+                           McbSettings settings, McbEffectReceiver receiver);
 void mcb_session_set_messages(void* session, McbMessages messages);
 // The names of the dictionaries a phrase can be looked up in.
 void mcb_session_set_services(void* session, const McbUtf8Slice* names,
@@ -245,14 +249,12 @@ void mcb_session_set_services(void* session, const McbUtf8Slice* names,
 // An empty path keeps the usage counts in memory only.
 void mcb_session_set_usage_path(void* session, McbUtf8Slice path);
 // Returns whether the key was consumed.
-bool mcb_session_press(void* session, const void* dictionary,
-                       const void* annotator, McbKey key,
+bool mcb_session_press(void* session, McbSources sources, McbKey key,
                        McbEffectReceiver receiver);
-void mcb_session_select(void* session, const void* dictionary,
-                        const void* annotator, size_t index,
+void mcb_session_select(void* session, McbSources sources, size_t index,
                         McbEffectReceiver receiver);
-void mcb_session_reset(void* session, const void* dictionary,
-                       const void* annotator, McbEffectReceiver receiver);
+void mcb_session_reset(void* session, McbSources sources,
+                       McbEffectReceiver receiver);
 // candidates receives one call for each candidate.
 void mcb_session_view(const void* session, McbViewReceiver receiver,
                       McbTextReceiver candidates);
@@ -263,6 +265,10 @@ namespace McBopomofo {
 
 inline McbUtf8Slice ToSlice(const std::string& text) {
   return {text.data(), text.size()};
+}
+
+inline std::string ToString(McbUtf8Slice text) {
+  return {text.data, text.length};
 }
 
 inline McbTextReceiver AppendTo(std::string& output) {

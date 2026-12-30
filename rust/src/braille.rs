@@ -1,6 +1,8 @@
 //! Converts Bopomofo text, mixed with numbers and Latin words, to Taiwanese
 //! Bopomofo Braille.
 
+use crate::syllable::stands_alone;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Notation {
     Unicode,
@@ -261,7 +263,7 @@ impl Syllable {
             return false;
         }
         self.consonant = Some(cell);
-        self.consonant_stands_alone = matches!(symbol, 'ㄓ'..='ㄙ');
+        self.consonant_stands_alone = stands_alone(symbol);
         true
     }
 

@@ -30,6 +30,8 @@ mod state;
 mod syllable;
 #[cfg(test)]
 mod test_language_model;
+#[cfg(test)]
+mod test_support;
 mod user_override;
 mod user_phrases;
 mod walk;

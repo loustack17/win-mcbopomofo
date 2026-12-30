@@ -1,9 +1,11 @@
 //! What the walk looks like as text: the composing buffer, a marked part of it,
 //! and the other forms it can be committed in.
 
-use crate::annotation::Annotator;
+use std::ops::Range;
+
+use crate::annotation::{AnnotationUse, Annotator};
 use crate::braille::{self, Notation};
-use crate::composition::Words;
+use crate::dictionary::Words;
 use crate::pinyin;
 use crate::reading_grid::{join_readings, split_readings};
 use crate::syllable::Syllable;
@@ -20,13 +22,6 @@ pub enum FontAnnotation<'a> {
     On(Option<&'a Annotator>),
 }
 
-/// What the annotated characters of a text use.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AnnotationUse {
-    pub variant_selector: bool,
-    pub pua: bool,
-}
-
 #[derive(Debug, Default)]
 pub struct Composed {
     pub text: String,
@@ -34,7 +29,7 @@ pub struct Composed {
     pub cursor: usize,
     /// The readings around a cursor that the text cannot show between them.
     pub between_readings: Option<(String, String)>,
-    /// None when no character is annotated.
+    /// The most that a character needs, or None when none is annotated.
     pub annotation: Option<AnnotationUse>,
 }
 
@@ -42,12 +37,6 @@ impl Composed {
     pub fn insert_at_cursor(&mut self, text: &str) {
         self.text.insert_str(self.cursor, text);
         self.cursor += text.len();
-    }
-
-    fn note_annotation(&mut self, used: AnnotationUse) {
-        let total = self.annotation.get_or_insert_default();
-        total.variant_selector |= used.variant_selector;
-        total.pua |= used.pua;
     }
 }
 
@@ -61,7 +50,7 @@ impl ShownWord {
     /// Annotates only when each character has a reading of its own.
     fn of(node: &WalkedNode, readings: &[String], annotation: FontAnnotation) -> Self {
         match annotation {
-            FontAnnotation::On(Some(annotator)) if node.value.chars().count() == readings.len() => {
+            FontAnnotation::On(Some(annotator)) if node.has_character_per_reading() => {
                 Self::annotated(&node.value, readings, annotator)
             }
             _ => Self {
@@ -72,7 +61,7 @@ impl ShownWord {
     }
 
     fn annotated(value: &str, readings: &[String], annotator: &Annotator) -> Self {
-        let mut used = AnnotationUse::default();
+        let mut used = AnnotationUse::Plain;
         let characters = value
             .chars()
             .zip(readings)
@@ -81,8 +70,7 @@ impl ShownWord {
                 let Some(annotated) = annotator.annotate(&character, reading) else {
                     return character;
                 };
-                used.variant_selector |= annotated.has_variant_selector;
-                used.pua |= annotated.has_pua;
+                used = used.max(annotated.used);
                 annotated.text
             })
             .collect();
@@ -114,14 +102,12 @@ pub fn compose(
             composed.cursor += word.length_of_first(usize::MAX);
         } else if start < cursor {
             composed.cursor += word.length_of_first(cursor - start);
-            if node.value.chars().count() != node.length {
+            if !node.has_character_per_reading() {
                 composed.between_readings =
                     Some((readings[cursor - 1].clone(), readings[cursor].clone()));
             }
         }
-        if let Some(used) = word.annotation {
-            composed.note_annotation(used);
-        }
+        composed.annotation = composed.annotation.max(word.annotation);
         composed.text.extend(word.characters);
         start = end;
     }
@@ -143,9 +129,10 @@ pub struct Marking {
     pub text: String,
     /// In bytes.
     pub cursor: usize,
-    pub head: String,
-    pub marked: String,
-    pub readings: Vec<String>,
+    /// In bytes of the text.
+    pub marked: Range<usize>,
+    /// Joined, as a phrase is stored.
+    pub reading: String,
     pub status: MarkingStatus,
 }
 
@@ -158,41 +145,47 @@ pub fn mark(
     annotation: FontAnnotation,
     words: Words,
 ) -> Marking {
-    let at_begin = compose(walk, readings, begin, annotation);
-    let at_cursor = compose(walk, readings, cursor, annotation);
-    let first = at_begin.cursor.min(at_cursor.cursor);
-    let last = at_begin.cursor.max(at_cursor.cursor);
-    let text = at_cursor.text;
-    let marked = text[first..last].to_owned();
-    let marked_range = begin.min(cursor)..begin.max(cursor);
-    let readings = readings.get(marked_range).unwrap_or_default().to_vec();
+    let begin_in_text = compose(walk, readings, begin, annotation).cursor;
+    let Composed {
+        text,
+        cursor: cursor_in_text,
+        ..
+    } = compose(walk, readings, cursor, annotation);
+    let marked = begin_in_text.min(cursor_in_text)..begin_in_text.max(cursor_in_text);
+    let marked_readings = readings
+        .get(begin.min(cursor)..begin.max(cursor))
+        .unwrap_or_default();
+    let reading = join_readings(marked_readings);
     let status = if matches!(annotation, FontAnnotation::On(_)) {
         MarkingStatus::UnavailableWithFontAnnotation
     } else {
-        marking_status(&readings, &marked, words)
+        marking_status(
+            marked_readings.len(),
+            &reading,
+            &text[marked.clone()],
+            words,
+        )
     };
     Marking {
-        head: text[..first].to_owned(),
-        cursor: at_cursor.cursor,
         text,
+        cursor: cursor_in_text,
         marked,
-        readings,
+        reading,
         status,
     }
 }
 
-fn marking_status(readings: &[String], marked: &str, words: Words) -> MarkingStatus {
-    if readings.len() < MINIMUM_MARKED_READINGS {
+fn marking_status(length: usize, reading: &str, marked: &str, words: Words) -> MarkingStatus {
+    if length < MINIMUM_MARKED_READINGS {
         MarkingStatus::TooShort {
             minimum: MINIMUM_MARKED_READINGS,
         }
-    } else if readings.len() > MAXIMUM_MARKED_READINGS {
+    } else if length > MAXIMUM_MARKED_READINGS {
         MarkingStatus::TooLong {
             maximum: MAXIMUM_MARKED_READINGS,
         }
     } else if words
-        .dictionary
-        .unigrams(&join_readings(readings), || words.now)
+        .unigrams(reading)
         .iter()
         .any(|unigram| unigram.value == marked)
     {
@@ -220,14 +213,8 @@ pub fn written_as(walk: &Walk, readings: &[String], form: OutputForm) -> String 
     }
 }
 
-/// Punctuation and symbols are typed with private readings, so their value
-/// stands for itself.
-fn is_symbol(node: &WalkedNode) -> bool {
-    node.reading.starts_with('_')
-}
-
 fn ruby(node: &WalkedNode) -> String {
-    if is_symbol(node) {
+    if node.is_symbol() {
         return node.value.clone();
     }
     let reading = split_readings(&node.reading).join(" ");
@@ -238,7 +225,7 @@ fn ruby(node: &WalkedNode) -> String {
 }
 
 fn hanyu_pinyin(node: &WalkedNode) -> String {
-    if is_symbol(node) {
+    if node.is_symbol() {
         return node.value.clone();
     }
     split_readings(&node.reading)
@@ -248,7 +235,7 @@ fn hanyu_pinyin(node: &WalkedNode) -> String {
 }
 
 fn braille_of(node: &WalkedNode, notation: Notation) -> String {
-    if is_symbol(node) {
+    if node.is_symbol() {
         braille::encode(&node.value, notation)
     } else {
         braille::encode(&split_readings(&node.reading).concat(), notation)
@@ -258,8 +245,8 @@ fn braille_of(node: &WalkedNode, notation: Notation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::annotation::AnnotationDatabase;
     use crate::phrase_table::TextSource;
+    use crate::test_support::annotator_of;
 
     const VARIANTS: &str = "# format org.openvanilla.mcbopomofo.sorted
 一-na 一\u{E01E0}
@@ -275,13 +262,6 @@ mod tests {
 ㄍㄚˋ \u{F145}
 ㄧㄚˊ \u{F4BB}";
 
-    fn annotator_of(variants: TextSource, pua: TextSource) -> Annotator {
-        let mut annotator = Annotator::default();
-        assert!(annotator.load(AnnotationDatabase::Variants, variants));
-        assert!(annotator.load(AnnotationDatabase::PuaBlocks, pua));
-        annotator
-    }
-
     fn sample_annotator() -> Annotator {
         annotator_of(
             TextSource::Memory(VARIANTS.as_bytes()),
@@ -294,18 +274,11 @@ mod tests {
         ShownWord::annotated(value, &readings, annotator)
     }
 
-    fn used(variant_selector: bool, pua: bool) -> AnnotationUse {
-        AnnotationUse {
-            variant_selector,
-            pua,
-        }
-    }
-
     #[test]
     fn an_annotator_without_data_shows_plain_characters() {
         let word = annotated(&Annotator::default(), "個", &["ㄍㄜˋ"]);
         assert_eq!(word.characters.concat(), "個");
-        assert_eq!(word.annotation, Some(used(false, false)));
+        assert_eq!(word.annotation, Some(AnnotationUse::Plain));
     }
 
     #[test]
@@ -315,7 +288,7 @@ mod tests {
         let word = annotated(&annotator, "個人一個人一個", &readings);
         let text = "個人一\u{E01E1}個\u{E01E1}人一個\u{E01E0}\u{F145}";
         assert_eq!(word.characters.concat(), text);
-        assert_eq!(word.annotation, Some(used(true, true)));
+        assert_eq!(word.annotation, Some(AnnotationUse::Pua));
         assert_eq!(word.length_of_first(0), 0);
         assert_eq!(word.length_of_first(1), "個".len());
         assert_eq!(word.length_of_first(3), "個人一\u{E01E1}".len());
@@ -330,9 +303,9 @@ mod tests {
     fn annotations_report_what_they_use() {
         let annotator = sample_annotator();
         for (last, suffix, expected) in [
-            ("ㄍㄜˋ", "", used(false, false)),
-            ("ㄍㄚˋ", "\u{E01E0}\u{F145}", used(true, true)),
-            ("ㄍ", "\u{E01E0}", used(true, false)),
+            ("ㄍㄜˋ", "", AnnotationUse::Plain),
+            ("ㄍㄚˋ", "\u{E01E0}\u{F145}", AnnotationUse::Pua),
+            ("ㄍ", "\u{E01E0}", AnnotationUse::VariantSelector),
         ] {
             let readings = ["ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", "ㄍㄜˋ", "ㄖㄣˊ", "ㄧ", last];
             let word = annotated(&annotator, "個人一個人一個", &readings);
@@ -351,7 +324,7 @@ mod tests {
         );
         let word = annotated(&annotator, "銀行行", &["ㄧㄣˊ", "ㄏㄤˊ", "ㄍㄜˋ"]);
         assert_eq!(word.characters.concat(), "銀行\u{E01E1}行\u{E01E0}\u{F156}");
-        assert_eq!(word.annotation, Some(used(true, true)));
+        assert_eq!(word.annotation, Some(AnnotationUse::Pua));
         let lengths: Vec<usize> = (0..=3).map(|count| word.length_of_first(count)).collect();
         assert_eq!(lengths, [0, 3, 10, 20]);
     }

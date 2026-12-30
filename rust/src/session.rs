@@ -3,6 +3,7 @@
 //! returns what has to happen outside of it.
 
 mod associated;
+mod commands;
 mod entry;
 mod marking;
 mod panel;
@@ -14,17 +15,17 @@ mod view;
 
 use std::path::PathBuf;
 
-use crate::annotation::Annotator;
+use crate::annotation::{AnnotationUse, Annotator};
 use crate::composed_text::{Composed, FontAnnotation};
-use crate::composition::{Composition, Words};
-use crate::dictionary::Dictionary;
+use crate::composition::Composition;
+use crate::dictionary::{Dictionary, Words};
 use crate::icu::Timestamp;
 use crate::key::Key;
 use crate::messages::{self, Messages};
 use crate::settings::SessionSettings;
 use crate::state::{Choice, List, Panel, State, WordList, WordListKind};
 
-pub use view::SelectionStyle;
+pub use view::{SelectionStyle, View};
 
 /// What a session reads but does not own.
 #[derive(Clone, Copy, Debug)]
@@ -112,10 +113,7 @@ impl Session {
                 true
             }
             State::Listing(_) => self.press_in_entry(at, key) || self.press_in_list(at, key),
-            _ => {
-                let scene = self.scene();
-                self.type_key(at, key, scene)
-            }
+            _ => self.type_key(at, key),
         };
         (consumed, self.take_effects())
     }
@@ -129,7 +127,6 @@ impl Session {
     /// Commits what is composed, as when the focus is lost.
     pub fn reset(&mut self, at: Sources) -> Vec<Effect> {
         self.withdraw_punctuation_list(at);
-        self.composition.clear();
         self.commit_shown_text();
         self.take_effects()
     }
@@ -139,6 +136,8 @@ impl Session {
         self.composition.reading_mut().set_layout(settings.layout);
         self.composition
             .set_selects_after_cursor(settings.selects_after_cursor);
+        self.composition
+            .set_orders_by_usage(settings.orders_candidates_by_usage());
         self.settings = settings;
         if had_reading && !self.has_reading() {
             self.show_remaining(at);
@@ -157,8 +156,8 @@ impl Session {
     /// What the punctuation list shows as composed was not chosen, so it must
     /// not be committed.
     fn withdraw_punctuation_list(&mut self, at: Sources) {
-        let is_shown = matches!(&self.state, State::Listing(Panel { list: List::Words(words), .. })
-            if words.kind == WordListKind::Punctuation);
+        let is_shown = matches!(&self.state, State::Listing(panel)
+            if panel.list.words_of(WordListKind::Punctuation).is_some());
         if !is_shown {
             return;
         }
@@ -195,7 +194,13 @@ impl Session {
         }
     }
 
+    fn refuse(&mut self, at: Sources) {
+        self.beep();
+        self.show_inputting(at);
+    }
+
     fn commit(&mut self, text: String) {
+        self.composition.clear();
         self.effects.push(Effect::Commit(text));
         self.enter(State::Empty);
     }
@@ -204,7 +209,6 @@ impl Session {
     fn commit_composition(&mut self, at: Sources) {
         let text = self.composed(at).text;
         self.commit(text);
-        self.composition.clear();
     }
 
     /// Leaves the current state without committing anything.
@@ -215,6 +219,7 @@ impl Session {
 
     /// Leaves the current state, committing the composed text it shows.
     fn commit_shown_text(&mut self) {
+        self.composition.clear();
         self.effects.push(Effect::ClearUi);
         if self.state.shows_composed_text() && !self.preedit.text.is_empty() {
             let text = self.preedit.text.clone();
@@ -225,7 +230,6 @@ impl Session {
 
     fn open_feature_menu(&mut self) {
         self.commit_shown_text();
-        self.composition.clear();
         self.show_list(List::Features);
     }
 
@@ -263,7 +267,7 @@ impl Session {
             if !tooltip.is_empty() {
                 tooltip.push_str(" / ");
             }
-            tooltip.push_str(if used.pua {
+            tooltip.push_str(if used == AnnotationUse::Pua {
                 &self.messages.font_annotation_advanced
             } else {
                 &self.messages.font_annotation
@@ -279,7 +283,7 @@ impl Session {
 
     /// What is left after a reading was removed.
     fn show_remaining(&mut self, at: Sources) {
-        if self.composition.readings().is_empty() {
+        if self.is_composition_empty() {
             self.discard();
         } else {
             self.show_inputting(at);
@@ -297,7 +301,7 @@ impl Session {
         if words.choices.len() == 1
             && let Some(only) = words.choices.pop()
         {
-            self.commit_word(&only);
+            self.commit(only.value.clone());
             return Some(only);
         }
         self.show_list(List::Words(words));
@@ -307,8 +311,7 @@ impl Session {
     /// The candidates at the cursor, over the composed text as it is now.
     fn word_list(&mut self, at: Sources, kind: WordListKind, original_cursor: usize) -> WordList {
         self.lay_out(at);
-        let ordered_by_usage = self.settings.orders_candidates_by_usage();
-        let candidates = self.composition.candidates(ordered_by_usage);
+        let candidates = self.composition.candidates();
         WordList {
             kind,
             choices: candidates.into_iter().map(Choice::from).collect(),

@@ -105,6 +105,17 @@ impl PhraseTable {
     }
 }
 
+/// What follows the first column of a row.
+pub fn after_key(row: &[u8]) -> Option<&[u8]> {
+    row.splitn(2, |&b| b == b' ').nth(1)
+}
+
+/// The number that a column starts with.
+pub fn parse_score(column: &[u8]) -> Option<f64> {
+    let text = std::str::from_utf8(column).ok()?;
+    text.split_ascii_whitespace().next()?.parse().ok()
+}
+
 fn end_of_header(bytes: &[u8]) -> usize {
     let line_breaks = bytes[HEADER.len()..]
         .iter()
@@ -152,6 +163,7 @@ fn first_line_length(mut text: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TemporaryDirectory;
 
     fn table(text: &str) -> PhraseTable {
         PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap()
@@ -226,7 +238,8 @@ mod tests {
 
     #[test]
     fn files_need_the_header_and_some_content() {
-        let path = std::env::temp_dir().join(format!("mcbopomofo-table-{}", std::process::id()));
+        let directory = TemporaryDirectory::new();
+        let path = directory.path().join("table.txt");
         fs::write(&path, "a 1\n").unwrap();
         let without_header = PhraseTable::open(TextSource::File(&path)).unwrap();
         assert_eq!(without_header.rows_with_prefix("a").count(), 0);

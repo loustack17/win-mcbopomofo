@@ -2,6 +2,7 @@
 
 use crate::dictionary::Dictionary;
 use crate::icu::Timestamp;
+use crate::punctuation;
 
 struct ChineseNames {
     digits: [&'static str; 10],
@@ -34,8 +35,8 @@ enum RomanStyle {
 
 #[derive(Clone, Copy)]
 struct TypedNumber<'a> {
-    integer: &'a [u8],
-    fraction: &'a [u8],
+    integer: &'a str,
+    fraction: &'a str,
 }
 
 impl<'a> TypedNumber<'a> {
@@ -46,25 +47,21 @@ impl<'a> TypedNumber<'a> {
             return None;
         }
         Some(Self {
-            integer: trim_leading_zeros(integer.as_bytes()),
-            fraction: trim_trailing_zeros(fraction.as_bytes()),
+            integer: integer.trim_start_matches('0'),
+            fraction: fraction.trim_end_matches('0'),
         })
     }
 }
 
 /// Adds the words the dictionary has for the number to its numerals, ahead of
 /// the Suzhou numeral.
-pub fn candidates_with_words(
-    typed: &str,
-    dictionary: &Dictionary,
-    clock: impl Fn() -> Timestamp,
-) -> Vec<String> {
+pub fn candidates_with_words(typed: &str, dictionary: &Dictionary, now: Timestamp) -> Vec<String> {
     let mut candidates = numerals(typed);
     let Some(suzhou) = candidates.pop() else {
         return candidates;
     };
-    let reading = format!("_number_{typed}");
-    for word in dictionary.unigrams(&reading, clock) {
+    let reading = punctuation::number(typed);
+    for word in dictionary.unigrams(&reading, now) {
         if !candidates.contains(&word.value) {
             candidates.push(word.value);
         }
@@ -101,22 +98,6 @@ fn roman_candidates(typed: &str) -> Vec<String> {
 
 fn digit_value(ascii_digit: u8) -> usize {
     usize::from(ascii_digit - b'0')
-}
-
-fn trim_leading_zeros(digits: &[u8]) -> &[u8] {
-    let start = digits
-        .iter()
-        .position(|&digit| digit != b'0')
-        .unwrap_or(digits.len());
-    &digits[start..]
-}
-
-fn trim_trailing_zeros(digits: &[u8]) -> &[u8] {
-    let end = digits
-        .iter()
-        .rposition(|&digit| digit != b'0')
-        .map_or(0, |last| last + 1);
-    &digits[..end]
 }
 
 struct ChineseWriter {
@@ -179,8 +160,8 @@ fn chinese(number: TypedNumber, names: &'static ChineseNames) -> String {
         numeral: String::new(),
         zero_pending: false,
     };
-    writer.push_integer(number.integer);
-    writer.push_fraction(number.fraction);
+    writer.push_integer(number.integer.as_bytes());
+    writer.push_fraction(number.fraction.as_bytes());
     writer.numeral
 }
 
@@ -242,15 +223,15 @@ impl SignificantDigits {
         let mut integer = number.integer;
         let mut trailing_zeros = 0;
         if number.fraction.is_empty() {
-            integer = trim_trailing_zeros(integer);
+            integer = integer.trim_end_matches('0');
             trailing_zeros = number.integer.len() - integer.len();
         }
         if integer.is_empty() {
-            integer = b"0";
+            integer = "0";
         }
-        let digits = integer.iter().chain(number.fraction);
+        let digits = integer.bytes().chain(number.fraction.bytes());
         Self {
-            values: digits.map(|&digit| digit_value(digit)).collect(),
+            values: digits.map(digit_value).collect(),
             integer_length: integer.len(),
             trailing_zeros,
         }
@@ -305,7 +286,7 @@ fn suzhou_place_name(place: usize) -> String {
 mod tests {
     use super::*;
     use crate::dictionary::DictionaryFile;
-    use crate::phrase_table::TextSource;
+    use crate::test_support::{NOW, dictionary_from};
 
     #[test]
     fn dictionary_words_come_before_the_suzhou_numeral_without_duplicates() {
@@ -314,9 +295,8 @@ mod tests {
 _number_1 ① -1
 _number_1 壹 -2
 ";
-        let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::Model, TextSource::Memory(MODEL.as_bytes()));
-        let result = candidates_with_words("1", &dictionary, || Timestamp::from_millis(0.0));
+        let dictionary = dictionary_from(&[(DictionaryFile::Model, MODEL)]);
+        let result = candidates_with_words("1", &dictionary, NOW);
         assert_eq!(result, ["一", "壹", "I", "Ⅰ", "ⅰ", "①", "〡單位"]);
     }
 

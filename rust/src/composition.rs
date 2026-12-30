@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::candidate_usage::CandidateUsage;
 use crate::composed_text::{self, Composed, FontAnnotation, Marking, OutputForm};
-use crate::dictionary::{Dictionary, Unigram};
+use crate::dictionary::{Unigram, Words};
 use crate::icu::Timestamp;
 use crate::reading::Reading;
 use crate::reading_grid::{Candidate, OverrideKind, ReadingGrid, split_readings};
@@ -21,23 +21,6 @@ const UNREMEMBERED_SCORE: f64 = -8.0;
 /// that way.
 const PHRASE_ONLY_SCORE: f64 = -100.0;
 
-/// The dictionary as it reads at one moment.
-#[derive(Clone, Copy, Debug)]
-pub struct Words<'a> {
-    pub dictionary: &'a Dictionary,
-    pub now: Timestamp,
-}
-
-impl Words<'_> {
-    pub fn unigrams(self, reading: &str) -> Vec<Unigram> {
-        self.dictionary.unigrams(reading, || self.now)
-    }
-
-    pub fn knows(self, reading: &str) -> bool {
-        self.dictionary.has_unigrams(reading, || self.now)
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub enum CursorMove {
     Left,
@@ -50,6 +33,12 @@ pub enum CursorMove {
 pub enum Deletion {
     BeforeCursor,
     AfterCursor,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum CycleDirection {
+    Forward,
+    Backward,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,6 +58,8 @@ pub struct Composition {
     usage: CandidateUsage,
     /// Candidates are those of the reading after the cursor, not before it.
     selects_after_cursor: bool,
+    /// Among candidates of one length, the words chosen more often come first.
+    orders_by_usage: bool,
 }
 
 impl Default for Composition {
@@ -80,6 +71,7 @@ impl Default for Composition {
             memory: UserOverrideModel::new(REMEMBERED_CHOICES, MEMORY_HALF_LIFE_SECONDS),
             usage: CandidateUsage::default(),
             selects_after_cursor: false,
+            orders_by_usage: false,
         }
     }
 }
@@ -112,6 +104,10 @@ impl Composition {
 
     pub fn set_selects_after_cursor(&mut self, selects_after_cursor: bool) {
         self.selects_after_cursor = selects_after_cursor;
+    }
+
+    pub fn set_orders_by_usage(&mut self, orders_by_usage: bool) {
+        self.orders_by_usage = orders_by_usage;
     }
 
     pub fn set_usage_path(&mut self, path: Option<PathBuf>) {
@@ -282,12 +278,11 @@ impl Composition {
         composed_text::written_as(&self.walk, self.readings(), form)
     }
 
-    /// The words of longer readings come first. Among readings of one length,
-    /// ordering by usage puts the words chosen more often first.
-    pub fn candidates(&self, ordered_by_usage: bool) -> Vec<Candidate<'_>> {
+    /// The words of longer readings come first.
+    pub fn candidates(&self) -> Vec<Candidate<'_>> {
         let position = self.candidate_position(self.cursor());
         let mut candidates = self.grid.candidates_at(position);
-        if ordered_by_usage {
+        if self.orders_by_usage {
             candidates.sort_by_cached_key(|candidate| {
                 let length = split_readings(candidate.reading).len();
                 let value = usage_value(candidate.value, candidate.raw_value);
@@ -334,17 +329,12 @@ impl Composition {
 
     /// Selects the candidate next to the shown word. Returns false when there
     /// is nothing to select.
-    pub fn cycle_candidate(
-        &mut self,
-        backwards: bool,
-        ordered_by_usage: bool,
-        now: Timestamp,
-    ) -> bool {
+    pub fn cycle_candidate(&mut self, direction: CycleDirection, now: Timestamp) -> bool {
         let Some((node, _)) = self.walk.node_at(self.candidate_position(self.cursor())) else {
             return false;
         };
-        let candidates = self.candidates(ordered_by_usage);
-        let Some(next) = next_in_cycle(&candidates, node, backwards) else {
+        let candidates = self.candidates();
+        let Some(next) = next_in_cycle(&candidates, node, direction) else {
             return false;
         };
         let (reading, value) = (next.reading.to_owned(), next.value.to_owned());
@@ -387,7 +377,7 @@ fn usage_value<'a>(value: &'a str, raw_value: &'a str) -> &'a str {
 fn next_in_cycle<'a, 'c>(
     candidates: &'a [Candidate<'c>],
     shown: &WalkedNode,
-    backwards: bool,
+    direction: CycleDirection,
 ) -> Option<&'a Candidate<'c>> {
     let count = candidates.len();
     let index = candidates
@@ -395,7 +385,10 @@ fn next_in_cycle<'a, 'c>(
         .position(|c| c.reading == shown.reading && c.value == shown.value);
     let next = match index {
         Some(index) if shown.is_overridden || index == 0 => {
-            let step = if backwards { count - 1 } else { 1 };
+            let step = match direction {
+                CycleDirection::Forward => 1,
+                CycleDirection::Backward => count - 1,
+            };
             (index + step) % count
         }
         _ => 0,

@@ -88,7 +88,7 @@ impl Timestamp {
         Self(unsafe { sys::ucal_getNow() })
     }
 
-    pub fn seconds(self) -> f64 {
+    pub const fn seconds(self) -> f64 {
         self.0 / 1000.0
     }
 }

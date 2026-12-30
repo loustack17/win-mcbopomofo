@@ -8,7 +8,7 @@ use std::fmt;
 use crate::associated_phrases::{self, Phrase};
 use crate::icu::Timestamp;
 use crate::macros::{self, Macro};
-use crate::phrase_table::{PhraseTable, TextSource};
+use crate::phrase_table::{PhraseTable, TextSource, parse_score};
 use crate::user_phrases::{PhrasesByReading, Replacements};
 
 const MACRO_ENTRY_SCORE: f64 = -8.0;
@@ -23,6 +23,35 @@ pub struct Unigram {
     /// The value before any conversion. Empty for literal readings and for user
     /// phrases whose score was lowered.
     pub raw_value: String,
+}
+
+/// The dictionary as it reads at one moment.
+#[derive(Clone, Copy, Debug)]
+pub struct Words<'a> {
+    pub dictionary: &'a Dictionary,
+    pub now: Timestamp,
+}
+
+impl Words<'_> {
+    pub fn unigrams(self, reading: &str) -> Vec<Unigram> {
+        self.dictionary.unigrams(reading, self.now)
+    }
+
+    pub fn knows(self, reading: &str) -> bool {
+        self.dictionary.has_unigrams(reading, self.now)
+    }
+
+    /// The word with the highest score, the first of equals.
+    pub fn best(self, reading: &str) -> Option<Unigram> {
+        let unigrams = self.unigrams(reading).into_iter();
+        unigrams.reduce(|best, unigram| {
+            if unigram.score > best.score {
+                unigram
+            } else {
+                best
+            }
+        })
+    }
 }
 
 struct StoredUnigram<'a> {
@@ -82,7 +111,7 @@ impl Dictionary {
         self.model.is_some()
     }
 
-    pub fn unigrams(&self, reading: &str, clock: impl Fn() -> Timestamp) -> Vec<Unigram> {
+    pub fn unigrams(&self, reading: &str, now: Timestamp) -> Vec<Unigram> {
         if is_literal(reading) {
             return vec![literal_unigram(reading)];
         }
@@ -93,7 +122,7 @@ impl Dictionary {
             if excluded.iter().any(|value| **value == *stored.value) {
                 return None;
             }
-            let unigram = self.converted(stored, &clock)?;
+            let unigram = self.converted(stored, now)?;
             let is_new = offered_values.insert(unigram.value.clone());
             is_new.then_some(unigram)
         };
@@ -113,14 +142,14 @@ impl Dictionary {
 
     /// May be true although `unigrams` is empty, when the only entries are
     /// unknown macros and nothing is excluded.
-    pub fn has_unigrams(&self, reading: &str, clock: impl Fn() -> Timestamp) -> bool {
+    pub fn has_unigrams(&self, reading: &str, now: Timestamp) -> bool {
         if is_literal(reading) {
             true
         } else if self.excluded_phrases.values(reading).is_empty() {
             !self.user_phrases.values(reading).is_empty()
                 || self.model_rows(reading).next().is_some()
         } else {
-            !self.unigrams(reading, clock).is_empty()
+            !self.unigrams(reading, now).is_empty()
         }
     }
 
@@ -152,8 +181,8 @@ impl Dictionary {
         rows.into_iter().flatten()
     }
 
-    fn converted(&self, stored: StoredUnigram, clock: &impl Fn() -> Timestamp) -> Option<Unigram> {
-        let value = expand_macro(self.replacement_for(&stored.value), clock);
+    fn converted(&self, stored: StoredUnigram, now: Timestamp) -> Option<Unigram> {
+        let value = expand_macro(self.replacement_for(&stored.value), now);
         if stored.score == MACRO_ENTRY_SCORE && is_named_macro(&value) {
             return None;
         }
@@ -176,9 +205,9 @@ impl Dictionary {
     }
 }
 
-fn expand_macro(value: &str, clock: &impl Fn() -> Timestamp) -> String {
+fn expand_macro(value: &str, now: Timestamp) -> String {
     match Macro::parse(value) {
-        Some(parsed) => parsed.expand(clock()),
+        Some(parsed) => parsed.expand(now),
         None => value.to_owned(),
     }
 }
@@ -223,14 +252,10 @@ fn parse_model_row(row: &[u8]) -> StoredUnigram<'_> {
     StoredUnigram { value, score }
 }
 
-pub(crate) fn parse_score(column: &[u8]) -> Option<f64> {
-    let text = std::str::from_utf8(column).ok()?;
-    text.split_ascii_whitespace().next()?.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{JUNE_2026, dictionary_from};
 
     const MODEL: &str = "\
 # format org.openvanilla.mcbopomofo.sorted
@@ -243,23 +268,16 @@ s 乙 -2.5
 s-s 丙 -4
 ";
 
-    fn now() -> Timestamp {
-        Timestamp::from_millis(1_781_523_000_000.0)
-    }
-
     fn dictionary(user: &str) -> Dictionary {
-        let mut dictionary = Dictionary::default();
-        dictionary.load(DictionaryFile::Model, TextSource::Memory(MODEL.as_bytes()));
-        dictionary.load(
-            DictionaryFile::UserPhrases,
-            TextSource::Memory(user.as_bytes()),
-        );
-        dictionary
+        dictionary_from(&[
+            (DictionaryFile::Model, MODEL),
+            (DictionaryFile::UserPhrases, user),
+        ])
     }
 
     fn unigrams(dictionary: &Dictionary, reading: &str) -> Vec<(String, f64, String)> {
         dictionary
-            .unigrams(reading, now)
+            .unigrams(reading, JUNE_2026)
             .into_iter()
             .map(|unigram| (unigram.value, unigram.score, unigram.raw_value))
             .collect()
@@ -279,8 +297,8 @@ s-s 丙 -4
                 unigram("MACRO@", -8.0, "MACRO@"),
             ]
         );
-        assert_eq!(dictionary.unigrams("n", now), [] as [Unigram; 0]);
-        assert!(dictionary.has_unigrams("n", now));
+        assert_eq!(dictionary.unigrams("n", JUNE_2026), [] as [Unigram; 0]);
+        assert!(dictionary.has_unigrams("n", JUNE_2026));
     }
 
     #[test]
@@ -316,10 +334,10 @@ s-s 丙 -4
         dictionary.converter_enabled = true;
         // Every word is now the same, so there is nothing to rank below.
         assert_eq!(unigrams(&dictionary, "s"), [unigram("乙!", 0.0, "甲")]);
-        assert!(!dictionary.has_unigrams("s-s", now));
+        assert!(!dictionary.has_unigrams("s-s", JUNE_2026));
         assert_eq!(unigrams(&dictionary, "7"), [unigram("7", 0.0, "")]);
         assert_eq!(unigrams(&dictionary, " "), [unigram(" ", 0.0, "")]);
-        assert!(!dictionary.has_unigrams("77", now));
+        assert!(!dictionary.has_unigrams("77", JUNE_2026));
     }
 
     /// A prefix, its readings, how many phrases begin with it, and the best.
@@ -329,14 +347,10 @@ s-s 丙 -4
     fn associated_phrases_need_their_file() {
         assert_eq!(Dictionary::default().associated_phrases("", &[]), []);
 
-        let mut dictionary = Dictionary::default();
         let text = "# format org.openvanilla.mcbopomofo.sorted\n\
 名-ㄇㄧㄥˊ-下-ㄒㄧㄚˋ -5.7106\n\
 名-ㄇㄧㄥˊ-不-ㄅㄨˊ-見-ㄐㄧㄢˋ-經-ㄐㄧㄥ-傳-ㄓㄨㄢˋ -5.9904\n";
-        dictionary.load(
-            DictionaryFile::AssociatedPhrases,
-            TextSource::Memory(text.as_bytes()),
-        );
+        let dictionary = dictionary_from(&[(DictionaryFile::AssociatedPhrases, text)]);
         let phrases = dictionary.associated_phrases("名", &["ㄇㄧㄥˊ"]);
         assert_eq!(phrases[0].value, "名下");
         assert_eq!(phrases[0].readings, ["ㄇㄧㄥˊ", "ㄒㄧㄚˋ"]);

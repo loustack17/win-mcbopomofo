@@ -63,7 +63,7 @@ impl Session {
             List::Words(_) => self.composed_view(),
             List::Associated(associated) => View {
                 tooltip: self.tooltip_below(&associated.below),
-                hint: &associated.prefix_value,
+                hint: &associated.prefix.value,
                 ..self.composed_view()
             },
             List::Services { below, .. } => View {
