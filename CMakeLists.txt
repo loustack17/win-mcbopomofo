@@ -91,6 +91,11 @@ target_include_directories(CandidateUsageTest PRIVATE
 target_link_libraries(CandidateUsageTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
 add_test(NAME CandidateUsageTest COMMAND CandidateUsageTest)
 
+add_executable(DictionaryDataTest tests/DictionaryDataTest.cpp)
+target_compile_definitions(DictionaryDataTest PRIVATE WINMCBOPOMOFO_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
+target_link_libraries(DictionaryDataTest PRIVATE McBopomofoEngine Common gtest_main shell32 icuuc icuin)
+add_test(NAME DictionaryDataTest COMMAND DictionaryDataTest)
+
 # Types into real windows of an installed build and deletes the user data.
 add_executable(TypingTest
     tests/typing/Desktop.cpp
