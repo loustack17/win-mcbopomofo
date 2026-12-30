@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0-alpha.13
+
+Test build from the `rust` branch.
+
+- Remove code that only tests used. Typing works as before.
+
 ## 2.0.0-alpha.12
 
 Test build from the `rust` branch.

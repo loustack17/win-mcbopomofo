@@ -4,9 +4,8 @@ use crate::braille::Notation;
 use crate::completions::{self, Completion, Word};
 use crate::composed_text::MarkingStatus;
 use crate::dictionary::{Dictionary, DictionaryFile};
-use crate::phrase_table::TextSource;
 use crate::test_language_model::sample_dictionary;
-use crate::test_support::{NOW, TemporaryDirectory, annotator_of};
+use crate::test_support::{NOW, TemporaryDirectory, annotator_from, load_text};
 
 /// Words whose value has another number of characters than their reading, and
 /// a symbol.
@@ -20,7 +19,7 @@ _punctuation_< ， 0
 _punctuation_< 、 -1
 ";
 
-const PHRASES: &str = "# format org.openvanilla.mcbopomofo.sorted
+const PHRASES: &str = "\
 公-ㄍㄨㄥ-司-ㄙ-年-ㄋㄧㄢˊ-終-ㄓㄨㄥ -3
 司-ㄙ-機-ㄐㄧ -2
 年-ㄋㄧㄢˊ-終-ㄓㄨㄥ-獎-ㄐㄧㄤˇ-金-ㄐㄧㄣ -4
@@ -29,10 +28,7 @@ const PHRASES: &str = "# format org.openvanilla.mcbopomofo.sorted
 
 fn dictionary_with(more_words: &str, phrases: &str) -> Dictionary {
     let mut dictionary = sample_dictionary(more_words);
-    dictionary.load(
-        DictionaryFile::AssociatedPhrases,
-        TextSource::Memory(phrases.as_bytes()),
-    );
+    load_text(&mut dictionary, DictionaryFile::AssociatedPhrases, phrases);
     dictionary
 }
 
@@ -494,19 +490,10 @@ fn a_cursor_inside_a_word_of_another_length_is_between_readings() {
     assert_eq!(composed.between_readings, Some(between));
 }
 
-fn annotator(variants: &str, pua: &str) -> Annotator {
-    let with_header = |rows| format!("# format org.openvanilla.mcbopomofo.sorted\n{rows}");
-    let (variants, pua) = (with_header(variants), with_header(pua));
-    annotator_of(
-        TextSource::Memory(variants.as_bytes()),
-        TextSource::Memory(pua.as_bytes()),
-    )
-}
-
 #[test]
 fn annotated_text_moves_the_cursor_and_skips_words_of_another_length() {
     let dictionary = dictionary();
-    let annotator = annotator("高-ㄍㄠ 高高\n", "");
+    let annotator = annotator_from("高-ㄍㄠ 高高\n", "");
     let mut composition = typed(&dictionary, "ㄍㄠ ㄒㄧ");
     composition.set_cursor(1);
     let composed = composition.composed(FontAnnotation::On(Some(&annotator)));
@@ -651,7 +638,7 @@ fn a_typed_symbol_has_alternatives() {
 #[test]
 fn annotated_text_reports_private_use_glyphs() {
     let dictionary = dictionary();
-    let annotator = annotator("科-ㄎㄜ 科\n高-na 高高\n", "ㄍㄠ 注\n");
+    let annotator = annotator_from("科-ㄎㄜ 科\n高-na 高高\n", "ㄍㄠ 注\n");
     let composition = typed(&dictionary, "ㄍㄠ _punctuation_< ㄎㄜ");
     let composed = composition.composed(FontAnnotation::On(Some(&annotator)));
     assert_eq!(composed.text, "高高注，科");

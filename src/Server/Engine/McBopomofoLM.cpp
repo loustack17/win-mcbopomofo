@@ -25,14 +25,12 @@
 
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "RustCore.h"
 
 namespace McBopomofo {
 
 using Converter = std::function<std::string(const std::string&)>;
-using Unigrams = std::vector<McBopomofoLM::Unigram>;
 
 static void Convert(void* context, McbUtf8Slice text, McbTextReceiver output) {
   const std::string input = ToString(text);
@@ -89,22 +87,6 @@ void McBopomofoLM::loadPhraseReplacementMap(const char* phraseReplacementPath) {
   LoadFile(dictionary_.get(), kMcbReplacements, phraseReplacementPath);
 }
 
-Unigrams McBopomofoLM::getUnigrams(const std::string& key) {
-  Unigrams unigrams;
-  mcb_dictionary_unigrams(dictionary_.get(), ToSlice(key),
-                          {[](void* context, McbUtf8Slice value, double score,
-                              McbUtf8Slice rawValue) {
-                             static_cast<Unigrams*>(context)->push_back(
-                                 {ToString(value), score, ToString(rawValue)});
-                           },
-                           &unigrams});
-  return unigrams;
-}
-
-bool McBopomofoLM::hasUnigrams(const std::string& key) {
-  return mcb_dictionary_has_unigrams(dictionary_.get(), ToSlice(key));
-}
-
 void McBopomofoLM::setPhraseReplacementEnabled(bool enabled) {
   mcb_dictionary_set_replacement_enabled(dictionary_.get(), enabled);
 }
@@ -119,23 +101,6 @@ void McBopomofoLM::setExternalConverterEnabled(bool enabled) {
 
 void McBopomofoLM::setExternalConverter(Converter externalConverter) {
   externalConverter_ = std::move(externalConverter);
-}
-
-void McBopomofoLM::loadLanguageModel(const char* data, size_t length) {
-  mcb_dictionary_load_data(dictionary_.get(), kMcbModel, {data, length});
-}
-
-void McBopomofoLM::loadUserPhrases(const char* data, size_t length) {
-  mcb_dictionary_load_data(dictionary_.get(), kMcbUserPhrases, {data, length});
-}
-
-void McBopomofoLM::loadExcludedPhrases(const char* data, size_t length) {
-  mcb_dictionary_load_data(dictionary_.get(), kMcbExcludedPhrases,
-                           {data, length});
-}
-
-void McBopomofoLM::loadPhraseReplacementMap(const char* data, size_t length) {
-  mcb_dictionary_load_data(dictionary_.get(), kMcbReplacements, {data, length});
 }
 
 }  // namespace McBopomofo

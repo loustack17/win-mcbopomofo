@@ -291,7 +291,6 @@ mod tests {
     #[test]
     fn dictionary_words_come_before_the_suzhou_numeral_without_duplicates() {
         const MODEL: &str = "\
-# format org.openvanilla.mcbopomofo.sorted
 _number_1 ① -1
 _number_1 壹 -2
 ";

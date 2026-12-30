@@ -1,89 +1,30 @@
 //! Phrase files sorted by key, mapped and searched in place so that only the
 //! parts that are read get paged in.
 
-use std::borrow::Cow;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, BufRead};
-use std::ops::Deref;
 use std::path::Path;
 
 use memmap2::Mmap;
 
-const HEADER: &[u8] = b"# format org.openvanilla.mcbopomofo.sorted";
-
-#[derive(Clone, Copy, Debug)]
-pub enum TextSource<'a> {
-    File(&'a Path),
-    Memory(&'a [u8]),
-}
-
-impl<'a> TextSource<'a> {
-    /// Copies a file instead of mapping it, so that the user can still edit it.
-    pub fn read(self) -> io::Result<Cow<'a, [u8]>> {
-        match self {
-            Self::File(path) => fs::read(path).map(Cow::Owned),
-            Self::Memory(text) => Ok(Cow::Borrowed(text)),
-        }
-    }
-}
-
-#[derive(Debug)]
-enum TableBytes {
-    Mapped(Mmap),
-    Owned(Vec<u8>),
-}
-
-impl TableBytes {
-    fn load(source: TextSource) -> io::Result<Self> {
-        match source {
-            TextSource::File(path) => Self::map(path),
-            TextSource::Memory(text) => {
-                // A C string literal brings its NUL along.
-                let text = text.strip_suffix(b"\0").unwrap_or(text);
-                Ok(Self::Owned(text.to_vec()))
-            }
-        }
-    }
-
-    fn map(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
-        // An empty file cannot be mapped on Windows.
-        if file.metadata()?.len() == 0 {
-            return Err(io::ErrorKind::UnexpectedEof.into());
-        }
-        // SAFETY: Only installed dictionaries are mapped. They are not modified
-        // while the input method runs; upgrades replace the files.
-        unsafe { Mmap::map(&file) }.map(Self::Mapped)
-    }
-}
-
-impl Deref for TableBytes {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        match self {
-            Self::Mapped(map) => map,
-            Self::Owned(text) => text,
-        }
-    }
-}
+pub const HEADER: &str = "# format org.openvanilla.mcbopomofo.sorted";
 
 #[derive(Debug)]
 pub struct PhraseTable {
-    bytes: TableBytes,
+    bytes: Mmap,
     rows_start: usize,
     has_header: bool,
 }
 
 impl PhraseTable {
-    /// A file without the header has no rows. Text in memory may omit it.
-    pub fn open(source: TextSource) -> io::Result<Self> {
-        let bytes = TableBytes::load(source)?;
-        let has_header = bytes.starts_with(HEADER);
-        let rows_start = match source {
-            _ if has_header => end_of_header(&bytes),
-            TextSource::File(_) => bytes.len(),
-            TextSource::Memory(_) => 0,
+    /// A file without the header has no rows.
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let bytes = map(path)?;
+        let has_header = bytes.starts_with(HEADER.as_bytes());
+        let rows_start = if has_header {
+            end_of_header(&bytes)
+        } else {
+            bytes.len()
         };
         Ok(Self {
             bytes,
@@ -103,6 +44,17 @@ impl PhraseTable {
             .map(without_line_break)
             .take_while(move |row| row.starts_with(prefix.as_ref()))
     }
+}
+
+fn map(path: &Path) -> io::Result<Mmap> {
+    let file = File::open(path)?;
+    // An empty file cannot be mapped on Windows.
+    if file.metadata()?.len() == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    // SAFETY: Only installed dictionaries are mapped. They are not modified
+    // while the input method runs; upgrades replace the files.
+    unsafe { Mmap::map(&file) }
 }
 
 /// What follows the first column of a row.
@@ -162,11 +114,18 @@ fn first_line_length(mut text: &[u8]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::TemporaryDirectory;
+    use std::fs;
 
-    fn table(text: &str) -> PhraseTable {
-        PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap()
+    use super::*;
+    use crate::test_support::{TemporaryDirectory, sorted_table_text};
+
+    fn table_of_file(text: &str) -> PhraseTable {
+        let directory = TemporaryDirectory::new();
+        PhraseTable::open(&directory.write("table.txt", text)).unwrap()
+    }
+
+    fn table(rows: &str) -> PhraseTable {
+        table_of_file(&sorted_table_text(rows))
     }
 
     fn rows<'a>(table: &'a PhraseTable, prefix: &str) -> Vec<&'a str> {
@@ -223,16 +182,13 @@ mod tests {
 
     #[test]
     fn a_header_is_skipped() {
-        for text in [
-            "# format org.openvanilla.mcbopomofo.sorted\na",
-            "# format org.openvanilla.mcbopomofo.sorted\r\n\r\na\0",
-        ] {
-            let table = table(text);
+        for text in [format!("{HEADER}\na"), format!("{HEADER}\r\n\r\na")] {
+            let table = table_of_file(&text);
             assert!(table.has_header());
             assert_eq!(rows(&table, ""), ["a"]);
         }
-        for text in ["a", "## format org.openvanilla.mcbopomofo.sorted\na", ""] {
-            assert!(!table(text).has_header(), "{text}");
+        for text in ["a".to_owned(), format!("#{HEADER}\na")] {
+            assert!(!table_of_file(&text).has_header(), "{text}");
         }
     }
 
@@ -241,13 +197,13 @@ mod tests {
         let directory = TemporaryDirectory::new();
         let path = directory.path().join("table.txt");
         fs::write(&path, "a 1\n").unwrap();
-        let without_header = PhraseTable::open(TextSource::File(&path)).unwrap();
+        let without_header = PhraseTable::open(&path).unwrap();
         assert_eq!(without_header.rows_with_prefix("a").count(), 0);
         // Windows does not let a mapped file be overwritten.
         drop(without_header);
         fs::write(&path, "").unwrap();
-        assert!(PhraseTable::open(TextSource::File(&path)).is_err());
+        assert!(PhraseTable::open(&path).is_err());
         fs::remove_file(&path).unwrap();
-        assert!(PhraseTable::open(TextSource::File(&path)).is_err());
+        assert!(PhraseTable::open(&path).is_err());
     }
 }

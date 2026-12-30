@@ -1,7 +1,9 @@
 //! Annotates characters for fonts that draw Bopomofo next to them, choosing the
 //! reading with a Unicode variation selector or a glyph in the Private Use Area.
 
-use crate::phrase_table::{PhraseTable, TextSource, after_key};
+use std::path::Path;
+
+use crate::phrase_table::{PhraseTable, after_key};
 
 /// The reading under which the variant without any Bopomofo is listed.
 const UNANNOTATED: &str = "na";
@@ -38,10 +40,10 @@ pub struct Annotator {
 }
 
 impl Annotator {
-    /// Keeps the previous database and returns false if the source cannot be
+    /// Keeps the previous database and returns false if the file cannot be
     /// read or lacks the header.
-    pub fn load(&mut self, database: AnnotationDatabase, source: TextSource) -> bool {
-        let table = PhraseTable::open(source).ok();
+    pub fn load(&mut self, database: AnnotationDatabase, path: &Path) -> bool {
+        let table = PhraseTable::open(path).ok();
         let Some(table) = table.filter(PhraseTable::has_header) else {
             return false;
         };
@@ -50,10 +52,6 @@ impl Annotator {
             AnnotationDatabase::Variants => self.variants = Some(table),
         }
         true
-    }
-
-    pub fn is_loaded(&self) -> bool {
-        self.pua_blocks.is_some() && self.variants.is_some()
     }
 
     pub fn annotate(&self, character: &str, reading: &str) -> Option<Annotation> {
@@ -106,22 +104,83 @@ fn text_after_key(table: &PhraseTable, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
+    use crate::phrase_table::HEADER;
+    use crate::test_support::{TemporaryDirectory, annotator_of, sample_annotator};
+
+    type Case<'a> = (&'a str, &'a str, &'a str, AnnotationUse);
+
+    fn assert_annotates(annotator: &Annotator, cases: &[Case]) {
+        for &(character, reading, text, used) in cases {
+            let expected = Annotation {
+                text: text.to_owned(),
+                used,
+            };
+            assert_eq!(
+                annotator.annotate(character, reading),
+                Some(expected),
+                "{character} {reading}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_annotator_without_databases_annotates_nothing() {
+        let annotator = Annotator::default();
+        assert_eq!(annotator.annotate("個", "ㄍㄜˋ"), None);
+    }
+
+    #[test]
+    fn a_character_is_marked_as_its_reading_needs() {
+        use AnnotationUse::{Plain, Pua, VariantSelector};
+        assert_annotates(
+            &sample_annotator(),
+            &[
+                ("個", "ㄍㄜˋ", "個", Plain),
+                ("個", "ㄍㄜ˙", "個\u{E01E1}", VariantSelector),
+                ("個", "ㄍㄚˋ", "個\u{E01E0}\u{F145}", Pua),
+                ("個", "ㄍ", "個\u{E01E0}", VariantSelector),
+                ("人", "ㄖㄣˊ", "人", Plain),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_data_annotates_characters_with_their_readings() {
+        use AnnotationUse::{Plain, Pua, VariantSelector};
+        let data = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../data"));
+        let annotator = annotator_of(
+            &data.join("bpmfvs-variants.txt"),
+            &data.join("bpmfvs-pua.txt"),
+        );
+        assert_annotates(
+            &annotator,
+            &[
+                // The default reading.
+                ("行", "ㄒㄧㄥˊ", "行", Plain),
+                ("行", "ㄏㄤˊ", "行\u{E01E1}", VariantSelector),
+                ("行", "ㄍㄜˋ", "行\u{E01E0}\u{F156}", Pua),
+                // No such block.
+                ("行", "ㄅㄧㄤˋ", "行\u{E01E0}", VariantSelector),
+                ("A", "ㄍㄜˋ", "A", Plain),
+                ("，", "_punctuation_<", "，", Plain),
+            ],
+        );
+    }
 
     #[test]
     fn only_databases_with_a_header_are_loaded() {
+        let directory = TemporaryDirectory::new();
+        let headerless = directory.write("headerless.txt", "a b\n");
+        let pua = directory.write("pua.txt", &format!("{HEADER}\r\nr P\r\n"));
+        let variants = directory.write("variants.txt", &format!("{HEADER}\r\nc-na V\r\n"));
         let mut annotator = Annotator::default();
-        assert!(!annotator.load(AnnotationDatabase::PuaBlocks, TextSource::Memory(b"a b\n")));
-        assert!(annotator.load(
-            AnnotationDatabase::PuaBlocks,
-            TextSource::Memory(b"# format org.openvanilla.mcbopomofo.sorted\r\nr P\r\n"),
-        ));
-        assert!(!annotator.is_loaded());
+        assert!(!annotator.load(AnnotationDatabase::PuaBlocks, &headerless));
+        assert!(annotator.load(AnnotationDatabase::PuaBlocks, &pua));
         assert_eq!(annotator.annotate("c", "r"), None);
-        assert!(annotator.load(
-            AnnotationDatabase::Variants,
-            TextSource::Memory(b"# format org.openvanilla.mcbopomofo.sorted\r\nc-na V\r\n"),
-        ));
+        assert!(annotator.load(AnnotationDatabase::Variants, &variants));
         let annotation = annotator.annotate("c", "r").unwrap();
         assert_eq!(annotation.text, "VP");
     }

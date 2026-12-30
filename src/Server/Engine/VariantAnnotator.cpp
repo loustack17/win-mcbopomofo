@@ -52,28 +52,4 @@ bool VariantAnnotator::loadVariantsFile(
   return LoadFile(annotator_.get(), kMcbVariantsDatabase, bpmfvsVariantsPath);
 }
 
-void VariantAnnotator::loadPUAMap(const char* data, size_t length) {
-  mcb_annotator_load_data(annotator_.get(), kMcbPuaDatabase, {data, length});
-}
-
-void VariantAnnotator::loadVariantsMap(const char* data, size_t length) {
-  mcb_annotator_load_data(annotator_.get(), kMcbVariantsDatabase,
-                          {data, length});
-}
-
-bool VariantAnnotator::loaded() const {
-  return mcb_annotator_is_loaded(annotator_.get());
-}
-
-VariantAnnotator::Result VariantAnnotator::annotateSingleCharacter(
-    const std::string& value, const std::string& reading) const {
-  Result result;
-  const McbAnnotationFlags flags =
-      mcb_annotator_annotate(annotator_.get(), ToSlice(value), ToSlice(reading),
-                             AppendTo(result.annotatedString));
-  result.hasVariantSelectors = flags.hasVariantSelector;
-  result.hasPUACodePoints = flags.hasPua;
-  return result;
-}
-
 }  // namespace McBopomofo

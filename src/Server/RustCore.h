@@ -47,12 +47,6 @@ struct McbTextConverter {
   void* context;
 };
 
-struct McbUnigramReceiver {
-  void (*receive)(void* context, McbUtf8Slice value, double score,
-                  McbUtf8Slice rawValue);
-  void* context;
-};
-
 enum McbDictionaryData {
   kMcbModel,
   kMcbAssociatedPhrases,
@@ -65,37 +59,21 @@ void* mcb_dictionary_new();
 void mcb_dictionary_free(void* dictionary);
 void mcb_dictionary_load_file(void* dictionary, McbDictionaryData data,
                               McbUtf8Slice path);
-void mcb_dictionary_load_data(void* dictionary, McbDictionaryData data,
-                              McbUtf8Slice text);
 bool mcb_dictionary_is_model_loaded(const void* dictionary);
 void mcb_dictionary_set_replacement_enabled(void* dictionary, bool enabled);
 bool mcb_dictionary_is_replacement_enabled(const void* dictionary);
 void mcb_dictionary_set_converter_enabled(void* dictionary, bool enabled);
 void mcb_dictionary_set_converter(void* dictionary, McbTextConverter converter);
-void mcb_dictionary_unigrams(const void* dictionary, McbUtf8Slice reading,
-                             McbUnigramReceiver receiver);
-bool mcb_dictionary_has_unigrams(const void* dictionary, McbUtf8Slice reading);
+
 enum McbAnnotationDatabase {
   kMcbPuaDatabase,
   kMcbVariantsDatabase,
-};
-
-struct McbAnnotationFlags {
-  bool hasVariantSelector;
-  bool hasPua;
 };
 
 void* mcb_annotator_new();
 void mcb_annotator_free(void* annotator);
 bool mcb_annotator_load_file(void* annotator, McbAnnotationDatabase database,
                              McbUtf8Slice path);
-bool mcb_annotator_load_data(void* annotator, McbAnnotationDatabase database,
-                             McbUtf8Slice text);
-bool mcb_annotator_is_loaded(const void* annotator);
-McbAnnotationFlags mcb_annotator_annotate(const void* annotator,
-                                          McbUtf8Slice character,
-                                          McbUtf8Slice reading,
-                                          McbTextReceiver receiver);
 
 enum McbKeyboardLayout {
   kMcbLayoutStandard,

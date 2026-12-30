@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use crate::dictionary::{Dictionary, DictionaryFile, Unigram};
-use crate::phrase_table::TextSource;
 use crate::syllable::Slot;
+use crate::test_support::load_text;
 
 /// From libtabe (<https://sourceforge.net/projects/libtabe/>), last updated in
 /// 2002. The project was initiated by Pai-Hsiang Hsiao in 1999, and its
@@ -111,7 +111,7 @@ pub fn sample_dictionary(more: &str) -> Dictionary {
     rows.sort_by(|a, b| a.split(' ').next().cmp(&b.split(' ').next()));
     let mut dictionary = Dictionary::default();
     let text = rows.concat();
-    dictionary.load(DictionaryFile::Model, TextSource::Memory(text.as_bytes()));
+    load_text(&mut dictionary, DictionaryFile::Model, &text);
     dictionary
 }
 

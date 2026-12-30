@@ -111,12 +111,18 @@ fn split_row(row: &[u8]) -> RowPhrase<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::phrase_table::TextSource;
+    use crate::test_support::{TemporaryDirectory, sorted_table_text};
+
+    fn table(rows: &str) -> PhraseTable {
+        let directory = TemporaryDirectory::new();
+        let path = directory.write("associated-phrases.txt", &sorted_table_text(rows));
+        PhraseTable::open(&path).unwrap()
+    }
 
     #[test]
     fn phrases_are_ranked_by_score_without_duplicates() {
         let text = "a-x-b-y -3\na-x-c-z -2\na-x-c-w -4\na-y-d-z -1\ne-x-f-y\n";
-        let table = PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap();
+        let table = table(text);
         let found = |value, readings: &[&str]| -> Vec<(String, String)> {
             phrases_starting_with(&table, value, readings)
                 .into_iter()
@@ -137,8 +143,7 @@ mod tests {
         }
     }
 
-    const SAMPLE: &str = "
-# format org.openvanilla.mcbopomofo.sorted
+    const SAMPLE: &str = "\
 一-ㄧ-一-ㄧ -4.3849
 一-ㄧ-下-ㄒㄧㄚˋ -3.6225
 一-ㄧ-九-ㄐㄧㄡˇ-九-ㄐㄧㄡˇ -4.1645
@@ -158,9 +163,7 @@ mod tests {
 ";
 
     fn sample_phrases(value: &str, readings: &[&str]) -> Vec<Phrase> {
-        let text = SAMPLE.trim_start();
-        let table = PhraseTable::open(TextSource::Memory(text.as_bytes())).unwrap();
-        phrases_starting_with(&table, value, readings)
+        phrases_starting_with(&table(SAMPLE), value, readings)
     }
 
     #[test]

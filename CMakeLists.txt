@@ -87,22 +87,12 @@ target_link_libraries(BugReproTest PRIVATE
 )
 add_test(NAME BugReproTest COMMAND BugReproTest)
 
-# Upstream engine tests. Upstream builds them as C++17, where u8 literals are
-# char. They read data.txt from the working directory and skip without it.
+# Upstream engine test, built as C++17 like upstream.
 set(ENGINE_DIR ${CMAKE_SOURCE_DIR}/src/Server/Engine)
-add_executable(EngineTest
-    ${ENGINE_DIR}/McBopomofoLMTest.cpp
-    ${ENGINE_DIR}/UTF8HelperTest.cpp
-    ${ENGINE_DIR}/VariantAnnotatorTest.cpp)
+add_executable(EngineTest ${ENGINE_DIR}/UTF8HelperTest.cpp)
 set_target_properties(EngineTest PROPERTIES CXX_STANDARD 17)
 target_link_libraries(EngineTest PRIVATE McBopomofoEngine gtest_main icuuc icuin)
-add_test(NAME EngineTest COMMAND EngineTest WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/data)
-
-add_executable(DictionaryDataTest tests/DictionaryDataTest.cpp tests/UserPhraseFilesTest.cpp)
-set_target_properties(DictionaryDataTest PROPERTIES CXX_STANDARD 17)
-target_compile_definitions(DictionaryDataTest PRIVATE WINMCBOPOMOFO_DATA_DIR="${CMAKE_SOURCE_DIR}/data")
-target_link_libraries(DictionaryDataTest PRIVATE McBopomofoEngine gtest_main icuuc icuin)
-add_test(NAME DictionaryDataTest COMMAND DictionaryDataTest)
+add_test(NAME EngineTest COMMAND EngineTest)
 
 # Needs an installed server, so it is not registered with CTest.
 add_executable(InstalledSmokeTest tests/InstalledSmokeTest.cpp)
