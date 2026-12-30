@@ -752,6 +752,7 @@ bool InputController::handleCandidateKey_(
             boost ? localizedStrings_->boostPrompt()
                   : localizedStrings_->excludePrompt(),
             std::move(entries));
+        candidateIndex_ = 0;
         stateCallback(std::move(menu));
       }
     }
