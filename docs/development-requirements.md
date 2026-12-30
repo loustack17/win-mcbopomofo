@@ -27,6 +27,7 @@ Currently existing tests include:
 - `tests/PipeTest.cpp` - Validates named pipe connection and robust transfer logic.
 - `tests/test_candidate_window.cpp` - Tests the UI candidate window logic.
 - `rust/src/braille.rs` - Braille syllable and encoding tests, including whitespace handling.
+- `tests/InstalledSmokeTest.cpp` and `tests/typing/` - Test an installed build in CI, through the server pipe and by typing into real windows. They are not registered in CTest, and the typing test deletes the user data of the input method.
 
 Manual diagnostic probes (`RegisterCategories.cpp`, `test_cocreate.cpp`,
 `test_ipc_client.cpp`, `test_pipe.cpp`, and `test_server.cpp`) are retained for
