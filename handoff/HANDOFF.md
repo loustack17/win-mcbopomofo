@@ -29,7 +29,7 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 - The CI is faster on both branches (PR #20 and #21): about 7.5 minutes on `rust` and 6.5 on `master`, from 10 to 15. A merge into `rust` is no longer built again: take the test installer from the run of the pull request, or start `fork-ci.yml` by hand on `rust`. Most of the remaining time is the MSI, which builds three architectures one after another.
 - The log, the loading of dictionaries and the user's phrase files are Rust (PR #22, 2.0.0-alpha.14).
 - The settings file is Rust (PR #24, 2.0.0-alpha.15).
-- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). 1.0.0-beta.12 (`1dd1da6`, with PR #18 and #23) was started for release the same day by run 52853721078; check that it is published.
+- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). 1.0.0-beta.12 (`1dd1da6`, with PR #18 and #23) followed the same day. The next change to `master` that alters binaries needs beta.13.
 - `tests/typing` types into real windows of the installed MSI, 102 scenarios, run by `fork-ci.yml` on both branches. Both passed all of them on three fresh machines.
 
 Why the label stayed behind: an editor that loses the focus ends the composition itself, before our reset runs, and keeps what it shows. `McBopomofoTIP::OnCompositionTerminated` now asks the server at that moment what should remain and replaces the shown text.
