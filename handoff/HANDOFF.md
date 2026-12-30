@@ -13,7 +13,7 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 - Reply in Traditional Chinese (Taiwan), short, result first, plain words. Say what is proven and what is only assumed.
 - Rust work goes to `rust`. Never merge `rust` into `master`. No GitHub release from `rust`; only CI artifacts `2.0.0-alpha.N`. PR #5 stays closed.
 - New branch, then a pull request into `rust` or `master`. No direct pushes, no force pushes. Ask before merging.
-- Always call both reviewers in one comment: `@codex review` and `@cubic-dev-ai review`. cubic's trial quota is used up and it does not review at the moment; say so when asking to merge.
+- Review by Codex only: comment `@codex review`. cubic is no longer used.
 - Not a translation: simplify, remove duplicate work, follow SOLID, clean code and Rust practice. Few comments, names that show intent, small functions. Older bugs in the part being worked on are fixed in the same pull request.
 - Each part: implement, simplify pass, review, comparison of old and new, real typing on Windows, pull request.
 - Roles: planning and review by Opus; implementation and tests by Sonnet subagents, with a separate agent for tests.
@@ -25,7 +25,7 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 
 - Input engine, key handling and input states are Rust (PRs up to #14, all in `rust`).
 - Typing in windows: keys lost while other programs used the input method, text cleared or moved when switching programs, `[數字] 12` or a space left behind, number pad and half-width punctuation without output. In `rust` with PR #16 (2.0.0-alpha.12, CI artifact) and in `master` with PRs #15 and #17. The original brief is `handoff/typing-brief.md`.
-- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). The next change to `master` that ships needs beta.12 and Windows revision 12.
+- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). The next version is beta.12: `fix/dictionary-line-endings` brings the LF line ends of the packaged dictionaries from `rust` to `master`. Check on GitHub whether its pull request is merged and released.
 - `tests/typing` types into real windows of the installed MSI, 102 scenarios, run by `fork-ci.yml` on both branches. Both passed all of them on three fresh machines.
 
 Why the label stayed behind: an editor that loses the focus ends the composition itself, before our reset runs, and keeps what it shows. `McBopomofoTIP::OnCompositionTerminated` now asks the server at that moment what should remain and replaces the shown text.
@@ -50,17 +50,15 @@ C++ left on `rust` without tests, in lines: Server 6,900, Common 1,000, ConfigAp
 
 A run takes about 15 minutes. Each repeated round stops after 60 seconds and the job after 30 minutes. Put a limit on every wait: one stalled run cost an hour because the wait had none.
 
-## Open questions for the maintainer
+## Limits
 
-- cubic: upgrade, wait, or another reviewer?
-- 32-bit programs on 64-bit Windows cannot use the input method: `installer.wxs` registers the x86 DLL only when `NOT VersionNT64`.
 - Tests cover x64 only, with simulated keys in plain editors and Notepad. LINE, browsers and Word have not been tried.
-- The fix for dictionary files with CRLF line ends is only in `rust`; also in `master`?
 
 Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word choices, automated Chinese release notes.
 
 ## Known, left alone
 
+- 32-bit programs on 64-bit Windows cannot use the input method. The maintainer decided not to support them.
 - If the server restarts in the middle of a composition, text that is not committed yet can be cleared when the focus changes.
 - Anyone on the machine may open the pipe, and a client has no read timeout, so a hung server blocks the program that is typing.
 - `tests/test_cocreate.cpp`, `tests/RegisterCategories.cpp` and `scripts/enable_tip.ps1` use an old class id and nothing runs them.
