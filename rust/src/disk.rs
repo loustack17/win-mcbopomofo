@@ -60,3 +60,73 @@ fn is_held(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::PermissionDenied
         || (cfg!(windows) && error.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TemporaryDirectory;
+
+    /// What a rename that fails `denials` times with `kind` comes to, with the
+    /// number of attempts and the pauses taken.
+    fn renaming(denials: usize, kind: io::ErrorKind) -> (bool, usize, Vec<Duration>) {
+        let mut attempts = 0;
+        let mut pauses = Vec::new();
+        let result = retry_while_held(
+            || {
+                attempts += 1;
+                if attempts > denials {
+                    Ok(())
+                } else {
+                    Err(kind.into())
+                }
+            },
+            |pause| pauses.push(pause),
+        );
+        (result.is_ok(), attempts, pauses)
+    }
+
+    #[test]
+    fn a_held_file_is_tried_again_after_each_pause() {
+        for denials in 0..=PAUSES.len() {
+            let outcome = renaming(denials, io::ErrorKind::PermissionDenied);
+            let expected = (true, denials + 1, PAUSES[..denials].to_vec());
+            assert_eq!(outcome, expected);
+        }
+    }
+
+    #[test]
+    fn a_file_that_stays_held_is_given_up() {
+        let outcome = renaming(usize::MAX, io::ErrorKind::PermissionDenied);
+        assert_eq!(outcome, (false, PAUSES.len() + 1, PAUSES.to_vec()));
+    }
+
+    #[test]
+    fn another_failure_is_not_tried_again() {
+        let outcome = renaming(usize::MAX, io::ErrorKind::NotFound);
+        assert_eq!(outcome, (false, 1, Vec::new()));
+    }
+
+    fn entries_of(directory: &TemporaryDirectory) -> usize {
+        fs::read_dir(directory.path()).unwrap().count()
+    }
+
+    #[test]
+    fn replacing_leaves_no_temporary_file() {
+        let directory = TemporaryDirectory::new();
+        let path = directory.write("file.ini", "old");
+        replace(&path, b"new").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert_eq!(entries_of(&directory), 1);
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_no_temporary_file() {
+        let directory = TemporaryDirectory::new();
+        let path = directory.path().join("file.ini");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("kept"), "").unwrap();
+        assert!(replace(&path, b"new").is_err());
+        assert!(path.join("kept").exists());
+        assert_eq!(entries_of(&directory), 1);
+    }
+}

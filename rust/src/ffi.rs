@@ -708,3 +708,17 @@ pub unsafe extern "C" fn mcb_session_view(
         candidates.send(candidate);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::every_setting_changed;
+
+    #[test]
+    fn settings_cross_the_boundary_unchanged() {
+        for settings in [Settings::default(), every_setting_changed()] {
+            let crossed = Settings::from(FfiSettings::from(&settings));
+            assert_eq!(crossed, settings);
+        }
+    }
+}

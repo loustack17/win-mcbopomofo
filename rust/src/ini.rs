@@ -5,12 +5,12 @@ use std::ops::Range;
 
 use crate::LINE_END;
 
+/// The only mark the Windows functions know. They take that of UTF-8 as part of
+/// the first line, which then names no section, and so does this.
 const UTF16_BOM: &[u8] = &[0xFF, 0xFE];
-const UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
 
 #[derive(Debug)]
 pub struct Document {
-    bom: &'static [u8],
     is_utf16: bool,
     /// UTF-16 units, or the single bytes of an ANSI or UTF-8 file. All that the
     /// format and the settings are made of is ASCII, which is the same in both.
@@ -28,12 +28,8 @@ enum Place {
 
 impl Document {
     pub fn parse(content: &[u8]) -> Self {
-        let bom = [UTF16_BOM, UTF8_BOM]
-            .into_iter()
-            .find(|bom| content.starts_with(bom))
-            .unwrap_or_default();
-        let body = &content[bom.len()..];
-        let is_utf16 = bom == UTF16_BOM;
+        let is_utf16 = content.starts_with(UTF16_BOM);
+        let body = &content[mark(is_utf16).len()..];
         let (units, odd_byte) = if is_utf16 {
             let (pairs, rest) = body.as_chunks::<2>();
             let units = pairs.iter().copied().map(u16::from_le_bytes);
@@ -42,7 +38,6 @@ impl Document {
             (body.iter().copied().map(u16::from).collect(), None)
         };
         Self {
-            bom,
             is_utf16,
             units,
             odd_byte,
@@ -50,7 +45,7 @@ impl Document {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut bytes = self.bom.to_vec();
+        let mut bytes = mark(self.is_utf16).to_vec();
         for &unit in &self.units {
             let [low, high] = unit.to_le_bytes();
             bytes.push(low);
@@ -114,8 +109,9 @@ impl Document {
         if !units.first().is_some_and(|&unit| is(unit, b'[')) {
             return None;
         }
-        let close = units.iter().rposition(|&unit| is(unit, b']'))?;
-        Some(self.trim(line.start + 1..line.start + close))
+        // As the Windows functions do, up to the first bracket or the line end.
+        let close = units.iter().position(|&unit| is(unit, b']'));
+        Some(self.trim(line.start + 1..line.start + close.unwrap_or(units.len())))
     }
 
     /// The value of the line if it assigns the key, without its quotes.
@@ -178,6 +174,169 @@ impl Document {
     }
 }
 
+fn mark(is_utf16: bool) -> &'static [u8] {
+    if is_utf16 { UTF16_BOM } else { &[] }
+}
+
 fn is(unit: u16, byte: u8) -> bool {
     unit == u16::from(byte)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn utf16(text: &str) -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        UTF16_BOM.iter().copied().chain(units).collect()
+    }
+
+    fn value_in(content: &[u8]) -> Option<String> {
+        Document::parse(content).value("General", "Key")
+    }
+
+    fn edited(content: &[u8], value: &str) -> Vec<u8> {
+        let mut document = Document::parse(content);
+        document.set_value("General", "Key", value);
+        document.to_bytes()
+    }
+
+    #[test]
+    fn a_value_is_found_as_the_windows_functions_find_it() {
+        let cases: [(&str, Option<&str>); 38] = [
+            ("", None),
+            ("[General]", None),
+            ("[General]\nKey=a", Some("a")),
+            ("[General]\r\nKey=a\r\n", Some("a")),
+            ("[general]\nkEY=a\n", Some("a")),
+            ("[General]\nKey=a\nKey=b\n", Some("a")),
+            ("[General]\n[General]\nKey=b\n", None),
+            ("[General]\nx=1\n[UI]\n[General]\nKey=b\n", None),
+            ("[UI]\nKey=a\n[General]\nKey=b\n", Some("b")),
+            ("Key=a\n[General]\n", None),
+            ("  [ \tGeneral ]  \n \tKey \t=  a b \t\n", Some("a b")),
+            ("[General] trailing\nKey=a\n", Some("a")),
+            ("[General] ; see [x]\nKey=a\n", Some("a")),
+            ("[General]]\nKey=a\n", Some("a")),
+            ("[General\nKey=a\n", Some("a")),
+            ("General]\nKey=a\n", None),
+            ("; [General]\nKey=a\n", None),
+            ("[General]\n\nKey=a\n", Some("a")),
+            ("[General]\n;Key=b\nKey=a\n", Some("a")),
+            ("[General]\n#Key=b\n", None),
+            ("[General]\nKeys=b\nKe=b\n", None),
+            ("[General]\nKey\n", None),
+            ("[General]\nKey=\n", Some("")),
+            ("[General]\nKey=  \r\n", Some("")),
+            ("[General]\nKey=\"a\"\n", Some("a")),
+            ("[General]\nKey='a'\n", Some("a")),
+            ("[General]\nKey=\" a \"\n", Some(" a ")),
+            ("[General]\nKey=\"\"\n", Some("")),
+            ("[General]\nKey=\"a\n", Some("\"a")),
+            ("[General]\nKey=a'\n", Some("a'")),
+            ("[General]\nKey=\"a'\n", Some("\"a'")),
+            ("[General]\nKey=\"\n", Some("\"")),
+            ("[General]\nKey=a ; b\n", Some("a ; b")),
+            ("[General]\nKey=;a\n", Some(";a")),
+            ("[General]\nKey=a=b\n", Some("a=b")),
+            ("[General]\nKey=軟\n", Some("\u{e8}\u{bb}\u{9f}")),
+            ("[General]\nOther=1\nKey=a", Some("a")),
+            ("[]\nKey=a\n", None),
+        ];
+        for (content, expected) in cases {
+            assert_eq!(
+                value_in(content.as_bytes()).as_deref(),
+                expected,
+                "{content:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn marks_and_bytes_of_other_encodings_are_read_as_windows_does() {
+        let mut odd = utf16("[General]\nKey=a\n");
+        odd.push(b'x');
+        let cases: [(&[u8], Option<&str>); 8] = [
+            (&utf16("[General]\r\nKey=a\r\n"), Some("a")),
+            (&utf16("[General]\nKey=軟"), Some("軟")),
+            (&odd, Some("a")),
+            (UTF16_BOM, None),
+            (b"; \xb3\x5c\x81\n[General]\nOther=\xff\nKey=a\n", Some("a")),
+            (b"\xef\xbb\xbf[General]\nKey=a\n", None),
+            (b"\xef\xbb\xbf; settings\n[General]\nKey=a\n", Some("a")),
+            (
+                b"\xef\xbb\xbf[General]\nKey=a\n[General]\nKey=b\n",
+                Some("b"),
+            ),
+        ];
+        for (content, expected) in cases {
+            assert_eq!(value_in(content).as_deref(), expected, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn setting_a_value_keeps_every_other_byte() {
+        let added = format!("[General]{LINE_END}Key=1{LINE_END}");
+        let cases: [(&[u8], &[u8]); 15] = [
+            (b"", added.as_bytes()),
+            (
+                b"; \xb3\n[General]\n key = 0 \t\nB=2",
+                b"; \xb3\n[General]\n key = 1 \t\nB=2",
+            ),
+            (b"[General]\r\nKey=\"0\"\r\n", b"[General]\r\nKey=\"1\"\r\n"),
+            (b"[General]\nKey=\n", b"[General]\nKey=1\n"),
+            (b"[General]\nKey=  \r\n", b"[General]\nKey=1  \r\n"),
+            (b"[General]\nKey=long value", b"[General]\nKey=1"),
+            (
+                b"[General]\r\nA=1\r\n\r\n[UI]\r\n",
+                b"[General]\r\nA=1\r\nKey=1\r\n\r\n[UI]\r\n",
+            ),
+            (
+                b"[General]\nA=1\n; end\n",
+                b"[General]\nA=1\n; end\nKey=1\n",
+            ),
+            (
+                b"[General]",
+                &[
+                    b"[General]" as &[u8],
+                    LINE_END.as_bytes(),
+                    b"Key=1",
+                    LINE_END.as_bytes(),
+                ]
+                .concat(),
+            ),
+            (b"[General]\r\nA=1", b"[General]\r\nA=1\r\nKey=1\r\n"),
+            (b"[UI]\nA=1\n", b"[UI]\nA=1\n[General]\nKey=1\n"),
+            (b"[UI]\r\nA=1", b"[UI]\r\nA=1\r\n[General]\r\nKey=1\r\n"),
+            (
+                b"\xef\xbb\xbf[General]\nKey=0\n",
+                b"\xef\xbb\xbf[General]\nKey=0\n[General]\nKey=1\n",
+            ),
+            (
+                &utf16("[General]\r\nKey=0\r\nB=軟\r\n"),
+                &utf16("[General]\r\nKey=1\r\nB=軟\r\n"),
+            ),
+            (
+                &[utf16("[General]\nKey=0\n"), vec![b'x']].concat(),
+                &[utf16("[General]\nKey=1\n"), vec![b'x']].concat(),
+            ),
+        ];
+        for (content, expected) in cases {
+            assert_eq!(edited(content, "1"), expected, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_is_written_back_byte_for_byte() {
+        let cases: [&[u8]; 5] = [
+            b"",
+            b"\xef\xbb\xbfa\r\nb",
+            b"\x00\xff\x81\n\r",
+            UTF16_BOM,
+            b"\xff\xfea\x00b",
+        ];
+        for content in cases {
+            assert_eq!(Document::parse(content).to_bytes(), content);
+        }
+    }
 }
