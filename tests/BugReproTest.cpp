@@ -143,6 +143,27 @@ TEST_F(BugReproTest, IcuTransformInputSelectionStyle) {
             IPC::CandidateSelectionStyle::kShiftDigits);
 }
 
+TEST_F(BugReproTest, ResetDuringNumberInputCommitsNothing) {
+  controller->handleKey(Key::asciiKey('\\', false, true));
+  controller->selectCandidate(2);
+  controller->handleKey(Key::asciiKey('1', false, false));
+  ASSERT_EQ(ui->lastState.composingBuffer, "[數字] 1");
+
+  controller->reset();
+  EXPECT_EQ(ui->committedString, "");
+  EXPECT_EQ(ui->lastState.composingBuffer, "");
+}
+
+TEST_F(BugReproTest, ResetDuringIcuTransformInputCommitsNothing) {
+  controller->handleKey(Key::asciiKey('\\', false, true));
+  controller->selectCandidate(3);
+  controller->handleKey(Key::asciiKey('a', false, false));
+
+  controller->reset();
+  EXPECT_EQ(ui->committedString, "");
+  EXPECT_EQ(ui->lastState.composingBuffer, "");
+}
+
 TEST_F(BugReproTest, SelectingDateMacroCrashRepro) {
   controller->handleKey(Key::asciiKey('\\', false, true));
 
@@ -344,6 +365,7 @@ _half_punctuation_, , -1.0
 _half_punctuation_< , -1.0
 _punctuation_, ， -1.0
 _punctuation_< ， -1.0
+_punctuation_list 　 -1.0
 ㄋㄧ 你 -1.0
 ㄋㄧˇ 你 -1.0
 )";
@@ -378,6 +400,24 @@ TEST_F(DirectPunctuationTest, PunctuationCommitsPendingChineseTogether) {
   EXPECT_TRUE(controller->handleKey(Key::asciiKey('<', false, false)));
   EXPECT_EQ(ui->committedString, "你，");
   EXPECT_NE(dynamic_cast<InputStates::Empty*>(controller->currentState()), nullptr);
+}
+
+TEST_F(DirectPunctuationTest, ResetInPunctuationListCommitsOnlyTheText) {
+  composeChinese();
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey('`', false, false)));
+  ASSERT_EQ(ui->lastState.composingBuffer, "你　");
+
+  controller->reset();
+  EXPECT_EQ(ui->committedString, "你");
+  EXPECT_EQ(ui->lastState.composingBuffer, "");
+}
+
+TEST_F(DirectPunctuationTest, ResetInPunctuationListAloneCommitsNothing) {
+  ASSERT_TRUE(controller->handleKey(Key::asciiKey('`', false, false)));
+
+  controller->reset();
+  EXPECT_EQ(ui->committedString, "");
+  EXPECT_EQ(ui->lastState.composingBuffer, "");
 }
 
 TEST_F(DirectPunctuationTest, SpaceCommitsPendingChineseTogether) {
