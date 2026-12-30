@@ -24,8 +24,11 @@
 #ifndef SRC_LOG_H_
 #define SRC_LOG_H_
 
+#include <filesystem>
 #include <sstream>
 #include <string>
+
+#include "UTFHelper.h"
 
 namespace McBopomofo {
 
@@ -41,6 +44,13 @@ class LogMessageContext {
   template <typename T>
   LogMessageContext& operator<<(const T& value) {
     stream_ << value;
+    return *this;
+  }
+
+  // As UTF-8. A stream would convert it to the ANSI code page and throw where
+  // that has no such character.
+  LogMessageContext& operator<<(const std::filesystem::path& path) {
+    stream_ << Utf16ToUtf8(path.wstring());
     return *this;
   }
 

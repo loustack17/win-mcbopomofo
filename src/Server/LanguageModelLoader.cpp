@@ -98,8 +98,10 @@ LanguageModelLoader::LanguageModelLoader(
   }
 
   [[maybe_unused]] std::error_code err;
-  if (!std::filesystem::exists(userDataPath, err)) {
-    bool result = std::filesystem::create_directory(userDataPath, err);
+  const std::filesystem::path userDirectory =
+      fcitx5_compat::pathFromUtf8(userDataPath);
+  if (!std::filesystem::exists(userDirectory, err)) {
+    bool result = std::filesystem::create_directory(userDirectory, err);
     if (result) {
       FCITX_MCBOPOMOFO_INFO()
           << "Created fcitx5 user data directory: " << userDataPath;
@@ -414,7 +416,8 @@ bool LanguageModelLoader::removePhraseFromFile(
   }
 
   // Create a temporary file
-  std::string tempPath = path.string() + ".tmp";
+  std::filesystem::path tempPath = path;
+  tempPath += ".tmp";
   std::ofstream outFile(tempPath);
   if (!outFile.is_open()) {
     FCITX_MCBOPOMOFO_WARN() << "Failed to create temporary file: " << tempPath;

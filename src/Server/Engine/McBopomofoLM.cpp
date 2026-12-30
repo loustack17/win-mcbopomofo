@@ -67,14 +67,14 @@ void McBopomofoLM::loadUserPhrases(const char* userPhrasesDataPath,
   excludedPhrases_.close();
 
   if (userPhrasesDataPath) {
-    userPhrasesDataPath_ = userPhrasesDataPath;
+    userPhrasesDataPath_ = std::filesystem::u8path(userPhrasesDataPath);
     userPhrases_.open(userPhrasesDataPath);
   } else {
     userPhrasesDataPath_.reset();
   }
 
   if (excludedPhrasesDataPath) {
-    excludedPhrasesDataPath_ = excludedPhrasesDataPath;
+    excludedPhrasesDataPath_ = std::filesystem::u8path(excludedPhrasesDataPath);
     excludedPhrases_.open(excludedPhrasesDataPath);
   } else {
     excludedPhrasesDataPath_.reset();
@@ -89,7 +89,7 @@ void McBopomofoLM::loadPhraseReplacementMap(const char* phraseReplacementPath) {
   phraseReplacement_.close();
 
   if (phraseReplacementPath) {
-    phraseReplacementPath_ = phraseReplacementPath;
+    phraseReplacementPath_ = std::filesystem::u8path(phraseReplacementPath);
     phraseReplacement_.open(phraseReplacementPath);
   } else {
     phraseReplacementPath_.reset();

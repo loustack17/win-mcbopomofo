@@ -37,8 +37,8 @@ namespace McBopomofo {
 Settings::Settings() { load(); }
 
 std::wstring Settings::iniFilePath_() const {
-  std::string dir = fcitx5_compat::userDirectory();
-  std::filesystem::path p(dir);
+  std::filesystem::path p =
+      fcitx5_compat::pathFromUtf8(fcitx5_compat::userDirectory());
   p /= "mcbopomofo.ini";
   return p.wstring();
 }
