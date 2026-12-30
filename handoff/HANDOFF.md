@@ -25,6 +25,7 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 
 - Input engine, key handling and input states are Rust (PRs up to #14, all in `rust`).
 - Typing in windows: keys lost while other programs used the input method, text cleared or moved when switching programs, `[數字] 12` or a space left behind, number pad and half-width punctuation without output. In `rust` with PR #16 (2.0.0-alpha.12, CI artifact) and in `master` with PRs #15 and #17. The original brief is `handoff/typing-brief.md`.
+- The C interface that only C++ tests used is gone and the engine tests are Rust (PR #19, 2.0.0-alpha.13). `BugReproTest` keeps what checks `InputController`, the key bridge and the C++ loading wrappers. Codex had reached its usage limit, so an Opus agent that had not worked on the change reviewed it, as the maintainer decided for that pull request.
 - 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). `master` is now at beta.12, not released: PR #18 keeps LF line ends in the packaged dictionaries. Further fixes can join it until the maintainer asks to publish.
 - `tests/typing` types into real windows of the installed MSI, 102 scenarios, run by `fork-ci.yml` on both branches. Both passed all of them on three fresh machines.
 
@@ -37,10 +38,11 @@ Why the label stayed behind: an editor that loses the focus ends the composition
 
 ## Next
 
-Nothing is in progress. In this order, when the maintainer asks:
+In progress: a faster CI on `ci/faster-build` (no coverage run, no Debug build of the programs, parallel compiling, older runs of a pull request cancelled, no second run after a merge into `rust`). `rust` first, then `master` once it is measured.
 
-1. Port the C++ tests that use the test-only FFI to Rust, then remove that interface.
-2. Next migration part: Server settings and dictionary loading; then the rest of the Server, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
+Then, when the maintainer asks:
+
+1. Next migration part: Server settings and dictionary loading; then the rest of the Server, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
 
 C++ left on `rust` without tests, in lines: Server 6,900, Common 1,000, ConfigApp 3,000 (1,700 of them `resource.h`), Client 4,700. The input engine is done.
 
@@ -58,6 +60,7 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 ## Known, left alone
 
+- Nothing in the programs calls `src/Server/Engine/UTF8Helper` any more; only its own test, `EngineTest`, does.
 - 32-bit programs on 64-bit Windows cannot use the input method. The maintainer decided not to support them.
 - If the server restarts in the middle of a composition, text that is not committed yet can be cleared when the focus changes.
 - Anyone on the machine may open the pipe, and a client has no read timeout, so a hung server blocks the program that is typing.
@@ -69,12 +72,12 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 | Command | Expected |
 |---|---|
-| `handoff/check.sh rust` | clippy clean, 241 tests |
-| `handoff/check.sh cpp` | 119 + 23 + 5 tests |
+| `handoff/check.sh rust` | clippy clean, 264 tests |
+| `handoff/check.sh cpp` | 46 + 6 tests |
 | `handoff/check.sh pipe` | 9 tests, under Wine |
 | `cd handoff/tools/compare && SEEDS=200 EVENTS=500 ./run.sh fixes; ./run.sh all` | old and new engine give the same result |
 
-`run.sh all` ends with `exit=1` because of a few sequences around number pad symbols such as `c3`, where the new engine deliberately differs: they can no longer be looked up, boosted or excluded as words. Any other difference is a bug. Run `fixes` before `all`.
+`run.sh all` ends with `exit=1`. With `SEEDS=200` the counter `reset@AssocOverChoosing` is never reached, and there are a few sequences around number pad symbols such as `c3`, where the new engine deliberately differs: they can no longer be looked up, boosted or excluded as words. Any other difference is a bug. Run `fixes` before `all`.
 
 - The pinned Rust 1.100.0 could not be downloaded in the old environment, so the scripts use `stable`. CI has a newer clippy: avoid `for i in a..b { x[i] }` and `assert!(x.is_empty())` on slices.
 - `check.sh rust` and `cpp` need the `rust` branch. The C++ engine tests of `master` run in CI only.
@@ -85,4 +88,4 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 ## Branches the maintainer can delete
 
-`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
+`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
