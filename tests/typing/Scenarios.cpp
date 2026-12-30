@@ -110,6 +110,27 @@ void KeepsTextWhenAnotherProgramTypes(Editor& editor) {
                    "text kept for the other program");
 }
 
+// The server declines the key and hands back what was composed, which the key
+// must follow.
+void KeepsOrderOfDeclinedKeyAfterAnotherProgramTypes(Editor& editor) {
+  editor.Type("su3cl3");
+  editor.ExpectComposing(L"你好");
+  TypeAsAnotherProgram('j');
+  editor.Type("!");
+  editor.Expect(L"你好!");
+}
+
+void IgnoresSelectionOfAnotherProgram(Editor& editor) {
+  editor.Type("su3{Down}");
+  const auto reply = SelectAsAnotherProgram(1);
+  ExpectFromServer(reply.commitString, "", "text committed to the other");
+  if (!reply.candidates.empty()) {
+    throw Failure("the other program got the candidates");
+  }
+  editor.Type("1{Enter}");
+  editor.Expect(L"你");
+}
+
 void KeepsFastTyping(Editor& editor) {
   constexpr const char* kWords[] = {
       "su3cl3",  "ji3ap6",  "rup wu0 ", "wu0 fu4",  "cp3cl3",   "vu,4vu,4",
@@ -190,6 +211,10 @@ std::vector<Typing> TypingScenarios() {
        KeepsTextWhenAnotherProgramResets},
       {"another program types mid-composition",
        KeepsTextWhenAnotherProgramTypes},
+      {"declined key after another program typed",
+       KeepsOrderOfDeclinedKeyAfterAnotherProgramTypes,
+       "HalfWidthPunctuationEnabled=1\n"},
+      {"another program selects mid-choice", IgnoresSelectionOfAnotherProgram},
       {"fast typing", KeepsFastTyping},
       {"fast typing while the server is busy",
        KeepsFastTypingWhileTheServerIsBusy},
