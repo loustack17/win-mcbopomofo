@@ -21,7 +21,8 @@ std::string Utf8(std::wstring_view text);
 // Waits while dispatching the messages of this thread.
 bool WaitUntil(const std::function<bool()>& condition,
                std::chrono::milliseconds timeout = kPatience);
-void Require(const std::function<bool()>& condition, const std::string& what);
+void Require(const std::function<bool()>& condition, const std::string& what,
+             std::chrono::milliseconds timeout = kPatience);
 
 std::wstring TextOf(HWND window);
 std::wstring ClipboardText();

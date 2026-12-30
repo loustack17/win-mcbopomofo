@@ -55,8 +55,9 @@ bool WaitUntil(const std::function<bool()>& condition,
   }
 }
 
-void Require(const std::function<bool()>& condition, const std::string& what) {
-  if (!WaitUntil(condition)) throw Failure(what);
+void Require(const std::function<bool()>& condition, const std::string& what,
+             std::chrono::milliseconds timeout) {
+  if (!WaitUntil(condition, timeout)) throw Failure(what);
 }
 
 std::wstring TextOf(HWND window) {

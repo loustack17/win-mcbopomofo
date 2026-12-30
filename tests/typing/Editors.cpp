@@ -11,6 +11,7 @@ namespace typing_test {
 namespace {
 
 constexpr std::wstring_view kTitleStart = L"text=[";
+constexpr std::chrono::seconds kStartupPatience(60);
 
 class OwnEditor : public Editor {
  public:
@@ -68,7 +69,11 @@ class ProgramEditor : public Editor {
 class NotepadEditor : public ProgramEditor {
  public:
   explicit NotepadEditor(const std::wstring& path) : ProgramEditor(path) {
-    Require([this] { return FindEdit(); }, "Notepad did not open");
+    Require([this] { return FindEdit(); }, "Notepad did not open",
+            kStartupPatience);
+    // The edit control exists before Notepad activates itself, which would
+    // take the foreground from whatever is focused next.
+    ProgramEditor::Focus();
   }
 
   std::wstring Text() override { return TextOf(edit_); }
@@ -99,7 +104,7 @@ std::wstring MirrorPage() {
          "const show = () => document.title = 'text=[' + t.value + ']';"
          "t.addEventListener('input', show);"
          "t.addEventListener('focus', show);"
-         "addEventListener('load', () => t.focus());"
+         "addEventListener('load', () => { t.focus(); show(); });"
          "</script>";
   return L"file:///" + path.generic_wstring();
 }
@@ -117,7 +122,8 @@ class BrowserEditor : public ProgramEditor {
  public:
   explicit BrowserEditor(const std::wstring& path)
       : ProgramEditor(BrowserCommandLine(path)) {
-    Require([this] { return FindPage(); }, "the browser did not show the page");
+    Require([this] { return FindPage(); }, "the browser did not show the page",
+            kStartupPatience);
   }
 
   std::wstring Text() override {
@@ -142,8 +148,6 @@ class BrowserEditor : public ProgramEditor {
     while ((window_ = FindWindowExW(nullptr, window_, L"Chrome_WidgetWin_1",
                                     nullptr))) {
       if (Title(window_).starts_with(kTitleStart)) return true;
-      // A window in the background does not focus the text area yet.
-      if (Title(window_).starts_with(L"file:")) SetForegroundWindow(window_);
     }
     return false;
   }
