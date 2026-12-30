@@ -115,6 +115,11 @@ HWND OpenHomeWindow() {
                       WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 80, 700, 480,
                       nullptr, nullptr, nullptr, nullptr);
   BringToForeground(home);
+  // A program that a test starts takes the foreground, and Windows would not
+  // let this process take it back before it has received input.
+  if (!SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, nullptr, 0)) {
+    throw Failure("cannot lift the foreground lock");
+  }
   return home;
 }
 
