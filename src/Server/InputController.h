@@ -27,6 +27,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "DictionaryService.h"
 #include "InputMode.h"
@@ -108,7 +109,6 @@ class InputController {
   void loadDictionaryServices(const std::string& jsonPath);
   void setDataDirectory(const std::filesystem::path& dataDir);
   void toggleChineseConversion();
-  bool isChineseConversionEnabled() const;
 
   // The highlighted candidate, or -1 when there are no candidates.
   int candidateIndex() const;
@@ -118,10 +118,32 @@ class InputController {
     void operator()(void* session) const { mcb_session_free(session); }
   };
 
+  // A copy of McbEffect that outlives the call into the session.
+  struct Effect {
+    McbEffectKind kind;
+    std::string reading;
+    std::string text;
+    size_t service;
+  };
+
+  // The sets of candidate keys that can be chosen.
+  static constexpr const char* kDigitKeys = "123456789";
+  static constexpr const char* kHomeRowKeys = "asdfghjkl";
+  static constexpr const char* kBottomRowKeys = "asdfzxcvb";
+  static constexpr int kFewestKeys = 4;
+  static constexpr int kMostKeys = 9;
+
+  template <typename T>
+  void change_(T& setting, T value) {
+    setting = std::move(value);
+    applySettings_();
+  }
   void applySettings_();
+  McbSources sources_() const;
+  void offerChineseConversion_();
   // Performs what a call into the session asks for, after it has returned.
   void deliver_(const std::function<void(McbEffectReceiver)>& call);
-  void notifyUI_();
+  void perform_(const Effect& effect);
   IPC::StateUpdatePayload buildStateUpdatePayload_() const;
 
   std::shared_ptr<McBopomofoLM> lm_;
@@ -132,8 +154,8 @@ class InputController {
   DictionaryServices dictionaryServices_;
 
   McbSettings settings_{};
-  std::string candidateKeys_ = "123456789";
-  int candidateKeysCount_ = 9;
+  std::string candidateKeys_ = kDigitKeys;
+  int candidateKeysCount_ = kMostKeys;
   int candidateFontSize_ = 16;
   IPC::CandidateWindowColors candidateWindowColors_;
   bool beepOnError_ = true;

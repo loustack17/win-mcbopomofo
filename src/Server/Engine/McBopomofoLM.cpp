@@ -34,10 +34,6 @@ namespace McBopomofo {
 using Converter = std::function<std::string(const std::string&)>;
 using Unigrams = std::vector<McBopomofoLM::Unigram>;
 
-static std::string ToString(McbUtf8Slice text) {
-  return {text.data, text.length};
-}
-
 static void Convert(void* context, McbUtf8Slice text, McbTextReceiver output) {
   const std::string input = ToString(text);
   const auto& converter = *static_cast<const Converter*>(context);
@@ -127,11 +123,6 @@ void McBopomofoLM::setExternalConverter(Converter externalConverter) {
 
 void McBopomofoLM::loadLanguageModel(const char* data, size_t length) {
   mcb_dictionary_load_data(dictionary_.get(), kMcbModel, {data, length});
-}
-
-void McBopomofoLM::loadAssociatedPhrasesV2(const char* data, size_t length) {
-  mcb_dictionary_load_data(dictionary_.get(), kMcbAssociatedPhrases,
-                           {data, length});
 }
 
 void McBopomofoLM::loadUserPhrases(const char* data, size_t length) {

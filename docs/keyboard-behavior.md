@@ -126,7 +126,7 @@ callbacks do not toggle modes. Actual delivery in each host requires live testin
 
 ## Space Bar in Candidate Mode
 
-Implementation is located in `rust/src/session/panel.rs`.
+Implementation is located in `rust/src/session/commands.rs`.
 
 When a list is shown (candidates, associated phrases, menus, or the input modes
 with candidates):

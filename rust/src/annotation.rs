@@ -1,7 +1,7 @@
 //! Annotates characters for fonts that draw Bopomofo next to them, choosing the
 //! reading with a Unicode variation selector or a glyph in the Private Use Area.
 
-use crate::phrase_table::{PhraseTable, TextSource};
+use crate::phrase_table::{PhraseTable, TextSource, after_key};
 
 /// The reading under which the variant without any Bopomofo is listed.
 const UNANNOTATED: &str = "na";
@@ -14,11 +14,21 @@ pub enum AnnotationDatabase {
     Variants,
 }
 
+/// What an annotated character needs to show its reading. Each kind includes
+/// what the kinds before it need.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AnnotationUse {
+    #[default]
+    Plain,
+    VariantSelector,
+    /// A glyph in the Private Use Area, after a variation selector.
+    Pua,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Annotation {
     pub text: String,
-    pub has_variant_selector: bool,
-    pub has_pua: bool,
+    pub used: AnnotationUse,
 }
 
 #[derive(Debug, Default)]
@@ -52,10 +62,14 @@ impl Annotator {
             |reading: &str| text_after_key(variants, &format!("{character}-{reading} "));
 
         if let Some(variant) = find_variant(reading) {
+            let used = if variant == character {
+                AnnotationUse::Plain
+            } else {
+                AnnotationUse::VariantSelector
+            };
             return Some(Annotation {
-                has_variant_selector: variant != character,
                 text: variant,
-                has_pua: false,
+                used,
             });
         }
         // A variant equal to the reading counts as missing.
@@ -63,26 +77,30 @@ impl Annotator {
         else {
             return Some(unchanged(character));
         };
-        let pua_glyph = text_after_key(pua_blocks, &format!("{reading} "));
-        Some(Annotation {
-            has_variant_selector: true,
-            has_pua: pua_glyph.is_some(),
-            text: unannotated + pua_glyph.as_deref().unwrap_or_default(),
-        })
+        let annotation = match text_after_key(pua_blocks, &format!("{reading} ")) {
+            Some(pua_glyph) => Annotation {
+                text: unannotated + &pua_glyph,
+                used: AnnotationUse::Pua,
+            },
+            None => Annotation {
+                text: unannotated,
+                used: AnnotationUse::VariantSelector,
+            },
+        };
+        Some(annotation)
     }
 }
 
 fn unchanged(character: &str) -> Annotation {
     Annotation {
         text: character.to_owned(),
-        has_variant_selector: false,
-        has_pua: false,
+        used: AnnotationUse::Plain,
     }
 }
 
 fn text_after_key(table: &PhraseTable, key: &str) -> Option<String> {
     let row = table.rows_with_prefix(key).next()?;
-    let text = row.splitn(2, |&b| b == b' ').nth(1)?;
+    let text = after_key(row)?;
     (!text.is_empty()).then(|| String::from_utf8_lossy(text).into_owned())
 }
 

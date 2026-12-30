@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0-alpha.11
+
+Test build from the `rust` branch.
+
+- Symbols typed from the number pad can no longer be looked up, boosted or excluded as if they were words.
+- Simplify the input engine code.
+
 ## 2.0.0-alpha.10
 
 Test build from the `rust` branch.

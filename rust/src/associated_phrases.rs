@@ -1,11 +1,9 @@
 //! Phrases continuing what has been composed. A row alternates the characters of
 //! a phrase and their readings, then has a score: `輸-ㄕㄨ-入-ㄖㄨˋ -4.2`.
 
-use std::cmp::Ordering;
 use std::collections::HashSet;
 
-use crate::dictionary::parse_score;
-use crate::phrase_table::PhraseTable;
+use crate::phrase_table::{PhraseTable, after_key, parse_score};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Phrase {
@@ -79,20 +77,12 @@ fn rows_by_descending_score<'a>(table: &'a PhraseTable, prefix: &str) -> Vec<Sco
         })
         .collect();
     // A stable sort keeps the file order of equal scores.
-    rows.sort_by(|left, right| {
-        right
-            .score
-            .partial_cmp(&left.score)
-            .unwrap_or(Ordering::Equal)
-    });
+    rows.sort_by(|left, right| right.score.total_cmp(&left.score));
     rows
 }
 
 fn row_score(row: &[u8]) -> f64 {
-    row.splitn(2, |&b| b == b' ')
-        .nth(1)
-        .and_then(parse_score)
-        .unwrap_or(f64::MIN)
+    after_key(row).and_then(parse_score).unwrap_or(f64::MIN)
 }
 
 /// Each character and reading before the score ends with '-' or the space; an

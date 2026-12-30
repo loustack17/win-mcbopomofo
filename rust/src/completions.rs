@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use crate::associated_phrases::Phrase;
-use crate::composition::{Composition, Words};
-use crate::dictionary::Dictionary;
+use crate::composition::Composition;
+use crate::dictionary::{Dictionary, Words};
 use crate::reading_grid::{join_readings, split_readings};
 
 /// A word and the readings it is typed with, joined.
@@ -21,55 +21,53 @@ pub struct Completion {
     pub value: String,
 }
 
+impl Completion {
+    pub fn word(&self) -> Word<'_> {
+        Word {
+            reading: &self.reading,
+            value: &self.value,
+        }
+    }
+}
+
+/// The phrases that continue the text before the cursor.
 #[derive(Debug, PartialEq, Eq)]
-pub enum PrefixSearch {
-    /// No word ends at the cursor with a reading for each character.
-    NoWord,
-    NothingContinues,
-    /// The longest end of the word before the cursor that phrases continue,
-    /// and the position of the reading before the cursor.
-    Found {
-        position: usize,
-        reading: String,
-        value: String,
-    },
+pub struct Continuation {
+    pub position: usize,
+    pub prefix: Completion,
+    pub phrases: Vec<Completion>,
 }
 
 fn phrases(dictionary: &Dictionary, word: Word) -> Vec<Phrase> {
     dictionary.associated_phrases(word.value, &split_readings(word.reading))
 }
 
-pub fn prefix_before_cursor(composition: &Composition, dictionary: &Dictionary) -> PrefixSearch {
-    let cursor = composition.cursor();
-    let Some(position) = cursor.checked_sub(1) else {
-        return PrefixSearch::NoWord;
-    };
-    let Some(shown) = shown_word_through(composition, position) else {
-        return PrefixSearch::NoWord;
-    };
-    shown
+/// For the longest end of the word before the cursor that phrases continue.
+pub fn before_cursor(composition: &Composition, dictionary: &Dictionary) -> Option<Continuation> {
+    let position = composition.cursor().checked_sub(1)?;
+    word_head(composition, position)?
         .endings()
         .find_map(|(reading, value)| {
             let word = Word {
                 reading: &reading,
                 value: &value,
             };
-            (!phrases(dictionary, word).is_empty()).then_some(PrefixSearch::Found {
+            let phrases = continuing(dictionary, word);
+            (!phrases.is_empty()).then_some(Continuation {
                 position,
-                reading,
-                value,
+                prefix: Completion { reading, value },
+                phrases,
             })
         })
-        .unwrap_or(PrefixSearch::NothingContinues)
 }
 
 /// The shown word up to one of its readings, with a character for each.
-struct ShownWord<'a> {
+struct WordHead<'a> {
     characters: Vec<char>,
     readings: &'a [String],
 }
 
-impl ShownWord<'_> {
+impl WordHead<'_> {
     /// The reading and value of each of its ends, longest first.
     fn endings(&self) -> impl Iterator<Item = (String, String)> {
         (0..self.readings.len()).map(|skipped| {
@@ -82,16 +80,14 @@ impl ShownWord<'_> {
 
 /// The word shown at `position`, unless it has another number of characters
 /// than of readings.
-fn shown_word_through(composition: &Composition, position: usize) -> Option<ShownWord<'_>> {
+fn word_head(composition: &Composition, position: usize) -> Option<WordHead<'_>> {
     let (node, found) = composition.walk().node_at(position)?;
-    let mut characters: Vec<char> = node.value.chars().collect();
-    if characters.len() != node.length {
+    if !node.has_character_per_reading() {
         return None;
     }
-    let start = found.end - node.length;
-    let readings = &composition.readings()[start..=position];
-    characters.truncate(readings.len());
-    Some(ShownWord {
+    let readings = &composition.readings()[found.start..=position];
+    let characters = node.value.chars().take(readings.len()).collect();
+    Some(WordHead {
         characters,
         readings,
     })
@@ -137,12 +133,6 @@ pub fn insert(
     if phrase.value.chars().count() != readings.len() {
         return;
     }
-    let end = composition.readings().len();
-    let position = if position == end {
-        position.saturating_sub(1)
-    } else {
-        position
-    };
     let Some(typed) = force_prefix(composition, position, prefix) else {
         return;
     };
@@ -162,9 +152,8 @@ fn force_prefix(
     position: usize,
     prefix: Word,
 ) -> Option<Range<usize>> {
-    let was_shown = shown_word_through(composition, position).is_some_and(|shown| {
-        shown
-            .endings()
+    let was_shown = word_head(composition, position).is_some_and(|head| {
+        head.endings()
             .any(|(reading, value)| reading == prefix.reading && value == prefix.value)
     });
     split_word_at(composition, position);
@@ -174,8 +163,8 @@ fn force_prefix(
         composition.override_word(start, prefix.reading, prefix.value);
         Some(start..position + 1)
     } else if composition.override_word(position, prefix.reading, prefix.value) {
-        let (node, found) = composition.walk().node_at(position)?;
-        Some(found.end - node.length..found.end)
+        let (_, found) = composition.walk().node_at(position)?;
+        Some(found.start..found.end)
     } else {
         None
     }
@@ -187,12 +176,11 @@ fn split_word_at(composition: &mut Composition, position: usize) {
     let Some((node, found)) = composition.walk().node_at(position) else {
         return;
     };
-    let characters: Vec<String> = node.value.chars().map(String::from).collect();
-    if characters.len() != node.length {
+    if !node.has_character_per_reading() {
         return;
     }
-    let start = found.end - node.length;
-    for (position, character) in (start..).zip(characters) {
+    let characters: Vec<String> = node.value.chars().map(String::from).collect();
+    for (position, character) in (found.start..).zip(characters) {
         composition.override_character(position, &character);
     }
 }

@@ -3,7 +3,6 @@
 use super::{Effect, Preedit, Session, Sources};
 use crate::composed_text::MarkingStatus;
 use crate::messages;
-use crate::reading_grid::join_readings;
 use crate::state::{Below, List, Marked, State};
 
 impl Session {
@@ -11,19 +10,19 @@ impl Session {
     pub(super) fn show_marking(&mut self, at: Sources, begin: usize) {
         let annotation = self.annotation(at);
         let marking = self.composition.marking(at.words(), begin, annotation);
+        let marked = Marked {
+            begin,
+            phrase: marking.text[marking.marked.clone()].to_owned(),
+            bytes: marking.marked,
+            reading: marking.reading,
+            can_be_added: marking.status == MarkingStatus::Addable,
+        };
         self.preedit = Preedit {
             text: marking.text,
             cursor: marking.cursor,
             tooltip: self.marking_status_message(marking.status),
         };
-        let start = marking.head.len();
-        self.enter(State::Marking(Marked {
-            begin,
-            bytes: start..start + marking.marked.len(),
-            phrase: marking.marked,
-            reading: join_readings(&marking.readings),
-            can_be_added: marking.status == MarkingStatus::Addable,
-        }));
+        self.enter(State::Marking(marked));
     }
 
     fn marking_status_message(&self, status: MarkingStatus) -> String {

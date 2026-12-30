@@ -141,28 +141,7 @@ fn parse_record(line: &[u8]) -> Option<Record<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        fn new(name: &str) -> Self {
-            let path =
-                std::env::temp_dir().join(format!("mcbopomofo-測試-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn file(&self) -> PathBuf {
-            self.0.join("candidate-usage.txt")
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::TemporaryDirectory;
 
     #[test]
     fn counts_start_affecting_order_at_the_minimum() {
@@ -176,7 +155,7 @@ mod tests {
 
     #[test]
     fn file_format_is_stable_and_reloads() {
-        let directory = TestDirectory::new("format");
+        let directory = TemporaryDirectory::new();
         let mut usage = CandidateUsage::open(directory.file());
         for value in ["示", "是", "示"] {
             usage.record("ㄕˋ", value).unwrap();
@@ -193,7 +172,7 @@ mod tests {
 
     #[test]
     fn malformed_lines_are_skipped() {
-        let directory = TestDirectory::new("malformed");
+        let directory = TemporaryDirectory::new();
         let mut data = "garbage\n\n-\tㄕˋ\t是\n0\tㄕˋ\t事\n3\tㄕˋ\n9\t\t事\n"
             .as_bytes()
             .to_vec();
@@ -207,7 +186,7 @@ mod tests {
 
     #[test]
     fn deleting_the_file_clears_counts() {
-        let directory = TestDirectory::new("deleted");
+        let directory = TemporaryDirectory::new();
         let mut usage = CandidateUsage::open(directory.file());
         for _ in 0..3 {
             usage.record("ㄕˋ", "市").unwrap();
@@ -219,8 +198,8 @@ mod tests {
 
     #[test]
     fn save_failure_is_reported_and_keeps_counting() {
-        let directory = TestDirectory::new("unwritable");
-        let mut usage = CandidateUsage::open(directory.0.join("missing").join("usage.txt"));
+        let directory = TemporaryDirectory::new();
+        let mut usage = CandidateUsage::open(directory.path().join("missing").join("usage.txt"));
         assert!(usage.record("ㄕˋ", "市").is_err());
         assert!(usage.record("ㄕˋ", "市").is_err());
         assert_eq!(usage.weight("ㄕˋ", "市"), 2);

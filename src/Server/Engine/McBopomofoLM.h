@@ -78,7 +78,6 @@ class McBopomofoLM {
 
   // The data is copied.
   void loadLanguageModel(const char* data, size_t length);
-  void loadAssociatedPhrasesV2(const char* data, size_t length);
   void loadUserPhrases(const char* data, size_t length);
   void loadExcludedPhrases(const char* data, size_t length);
   void loadPhraseReplacementMap(const char* data, size_t length);

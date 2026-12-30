@@ -5,45 +5,49 @@ use crate::keyboard_layout::KeyboardLayout;
 
 pub const LIST: &str = "_punctuation_list";
 
+const FULL_WIDTH: &str = "_punctuation_";
+const HALF_WIDTH: &str = "_half_punctuation_";
+const WITH_CTRL: &str = "_ctrl_punctuation_";
+const LETTER: &str = "_letter_";
+const NUMBER_PAD: &str = "_numpad_";
+const NUMBER: &str = "_number_";
+
 /// The entry of the punctuation list that `key` narrows it down to.
 pub fn in_list(key: char) -> String {
     format!("{LIST}_{key}")
 }
 
 pub fn with_ctrl(key: char) -> String {
-    format!("_ctrl_punctuation_{key}")
+    format!("{WITH_CTRL}{key}")
 }
 
 /// The readings to try, the one for the layout first.
 pub fn half_width(layout: KeyboardLayout, key: char) -> [String; 2] {
-    for_layout_then_any("_half_punctuation_", layout, key)
+    for_layout_then_any(HALF_WIDTH, layout, key)
 }
 
 /// The readings to try, the one for the layout first.
 pub fn full_width(layout: KeyboardLayout, key: char) -> [String; 2] {
-    for_layout_then_any("_punctuation_", layout, key)
+    for_layout_then_any(FULL_WIDTH, layout, key)
 }
 
 pub fn letter(key: char) -> String {
-    format!("_letter_{key}")
+    format!("{LETTER}{key}")
 }
 
 pub fn number_pad(key: char) -> String {
-    format!("_numpad_{key}")
+    format!("{NUMBER_PAD}{key}")
 }
 
-/// Whether a reading stands for no syllable, so that its word cannot be looked
-/// up or kept as a phrase.
+/// The words the dictionary has for a number.
+pub fn number(typed: &str) -> String {
+    format!("{NUMBER}{typed}")
+}
+
+/// Whether a reading stands for no syllable. The dictionary marks these
+/// private readings with an underscore.
 pub fn is_symbol_reading(reading: &str) -> bool {
-    [
-        "_half_punctuation_",
-        "_ctrl_punctuation_",
-        "_letter_",
-        "_number_",
-        "_punctuation_",
-    ]
-    .iter()
-    .any(|prefix| reading.starts_with(prefix))
+    reading.starts_with('_')
 }
 
 fn for_layout_then_any(prefix: &str, layout: KeyboardLayout, key: char) -> [String; 2] {
@@ -56,4 +60,28 @@ fn for_layout_then_any(prefix: &str, layout: KeyboardLayout, key: char) -> [Stri
         KeyboardLayout::HanyuPinyin => "HanyuPinyin",
     };
     [format!("{prefix}{layout}_{key}"), format!("{prefix}{key}")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_readings_of_syllables_are_not_symbols() {
+        for reading in [
+            LIST,
+            "_punctuation_-",
+            "_half_punctuation_,",
+            "_ctrl_punctuation_.",
+            "_letter_A",
+            "_numpad_-",
+            "_number_12",
+            "_kana_-",
+        ] {
+            assert!(is_symbol_reading(reading), "{reading}");
+        }
+        for reading in ["ㄋㄧˇ", "ㄋㄧˇ-ㄏㄠˇ", ""] {
+            assert!(!is_symbol_reading(reading), "{reading}");
+        }
+    }
 }

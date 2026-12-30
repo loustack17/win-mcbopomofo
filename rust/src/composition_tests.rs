@@ -1,11 +1,12 @@
 use super::*;
-use crate::annotation::{AnnotationDatabase, Annotator};
+use crate::annotation::{AnnotationUse, Annotator};
 use crate::braille::Notation;
-use crate::completions::{self, Completion, PrefixSearch, Word};
-use crate::composed_text::{AnnotationUse, MarkingStatus};
-use crate::dictionary::DictionaryFile;
+use crate::completions::{self, Completion, Word};
+use crate::composed_text::MarkingStatus;
+use crate::dictionary::{Dictionary, DictionaryFile};
 use crate::phrase_table::TextSource;
 use crate::test_language_model::sample_dictionary;
+use crate::test_support::{NOW, TemporaryDirectory, annotator_of};
 
 /// Words whose value has another number of characters than their reading, and
 /// a symbol.
@@ -26,10 +27,6 @@ const PHRASES: &str = "# format org.openvanilla.mcbopomofo.sorted
 金-ㄐㄧㄣ- -5
 ";
 
-fn now() -> Timestamp {
-    Timestamp::from_millis(1_657_772_432_000.0)
-}
-
 fn dictionary_with(more_words: &str, phrases: &str) -> Dictionary {
     let mut dictionary = sample_dictionary(more_words);
     dictionary.load(
@@ -46,7 +43,7 @@ fn dictionary() -> Dictionary {
 fn words(dictionary: &Dictionary) -> Words<'_> {
     Words {
         dictionary,
-        now: now(),
+        now: NOW,
     }
 }
 
@@ -62,8 +59,9 @@ fn text(composition: &Composition) -> String {
     composition.composed(FontAnnotation::Off).text
 }
 
-fn values(composition: &Composition, ordered_by_usage: bool) -> Vec<&str> {
-    let candidates = composition.candidates(ordered_by_usage);
+fn values(composition: &mut Composition, ordered_by_usage: bool) -> Vec<&str> {
+    composition.set_orders_by_usage(ordered_by_usage);
+    let candidates = composition.candidates();
     candidates.iter().map(|candidate| candidate.value).collect()
 }
 
@@ -91,7 +89,7 @@ fn a_composed_reading_takes_the_choice_remembered_in_its_context() {
     let mut composition = Composition::default();
     assert!(compose(&mut composition, words, "ru4", true));
     assert_eq!(text(&composition), "際");
-    composition.choose("ㄐㄧˋ", "計", CursorAfterChoice::At(1), now());
+    composition.choose("ㄐㄧˋ", "計", CursorAfterChoice::At(1), NOW);
 
     for (memory, expected) in [(true, "計"), (false, "際")] {
         composition.clear();
@@ -106,7 +104,7 @@ fn a_rare_word_is_not_remembered() {
     let words = words(&dictionary);
     let mut composition = Composition::default();
     compose(&mut composition, words, "ru4", true);
-    composition.choose("ㄐㄧˋ", "暨", CursorAfterChoice::At(1), now());
+    composition.choose("ㄐㄧˋ", "暨", CursorAfterChoice::At(1), NOW);
     assert_eq!(text(&composition), "暨");
     composition.clear();
     compose(&mut composition, words, "ru4", true);
@@ -122,7 +120,7 @@ fn choosing_moves_past_the_word_or_back() {
     ] {
         let mut composition = typed(&dictionary, "ㄍㄨㄥ ㄙ ㄍㄠ");
         composition.set_cursor(1);
-        composition.choose("ㄍㄨㄥ-ㄙ", "公司", cursor_after, now());
+        composition.choose("ㄍㄨㄥ-ㄙ", "公司", cursor_after, NOW);
         assert_eq!(composition.cursor(), expected);
     }
 }
@@ -132,7 +130,7 @@ fn a_candidate_that_the_grid_lacks_changes_nothing() {
     let dictionary = dictionary();
     let mut composition = typed(&dictionary, "ㄍㄠ ㄎㄜ");
     composition.set_cursor(1);
-    composition.choose("ㄍㄠ", "無", CursorAfterChoice::WordEnd, now());
+    composition.choose("ㄍㄠ", "無", CursorAfterChoice::WordEnd, NOW);
     assert_eq!(composition.cursor(), 1);
     assert_eq!(text(&composition), "高科");
 }
@@ -155,7 +153,7 @@ fn usage_orders_candidates_of_one_length() {
     let dictionary = dictionary();
     let mut composition = typed(&dictionary, "ㄋㄧㄢˊ ㄓㄨㄥ");
     let unordered = ["年中", "年終", "中", "鍾", "鐘", "終", "盅", "忠"];
-    assert_eq!(values(&composition, true), unordered);
+    assert_eq!(values(&mut composition, true), unordered);
     for (reading, value, raw_value) in [
         ("ㄓㄨㄥ", "鐘", ""),
         ("ㄓㄨㄥ", "鐘", ""),
@@ -165,22 +163,28 @@ fn usage_orders_candidates_of_one_length() {
     ] {
         assert!(composition.record_selection(reading, value, raw_value));
     }
-    assert_eq!(values(&composition, false), unordered);
+    assert_eq!(values(&mut composition, false), unordered);
     let ordered = ["年中", "年終", "忠", "鐘", "中", "鍾", "終", "盅"];
-    assert_eq!(values(&composition, true), ordered);
+    assert_eq!(values(&mut composition, true), ordered);
 }
 
 #[test]
 fn cycling_starts_at_the_first_candidate_and_wraps() {
     let dictionary = dictionary();
-    for (backwards, expected) in [
-        (false, ["刻", "顆", "棵", "柯", "科", "刻"]),
-        (true, ["柯", "棵", "顆", "刻", "科", "柯"]),
+    for (direction, expected) in [
+        (
+            CycleDirection::Forward,
+            ["刻", "顆", "棵", "柯", "科", "刻"],
+        ),
+        (
+            CycleDirection::Backward,
+            ["柯", "棵", "顆", "刻", "科", "柯"],
+        ),
     ] {
         let mut composition = typed(&dictionary, "ㄎㄜ");
         for value in expected {
-            assert!(composition.cycle_candidate(backwards, false, now()));
-            assert_eq!(text(&composition), value, "{backwards}");
+            assert!(composition.cycle_candidate(direction, NOW));
+            assert_eq!(text(&composition), value, "{direction:?}");
             assert_eq!(composition.cursor(), 1);
         }
     }
@@ -189,29 +193,31 @@ fn cycling_starts_at_the_first_candidate_and_wraps() {
 #[test]
 fn a_word_never_chosen_cycles_to_the_first_candidate_unless_it_shows_it() {
     let dictionary = sample_dictionary("ㄍㄠㄎㄜ 膏棵 -30\n");
-    for backwards in [false, true] {
+    for direction in [CycleDirection::Forward, CycleDirection::Backward] {
         let mut composition = typed(&dictionary, "ㄍㄠ ㄎㄜ");
         composition.set_cursor(1);
         assert_eq!(text(&composition), "高科");
-        assert!(composition.cycle_candidate(backwards, false, now()));
+        assert!(composition.cycle_candidate(direction, NOW));
         assert_eq!(text(&composition), "膏棵");
     }
 
     let mut composition = typed(&dictionary, "ㄍㄠ ㄎㄜ ㄐㄧˋ");
     composition.set_cursor(1);
     assert_eq!(text(&composition), "高科技");
-    assert!(composition.cycle_candidate(true, false, now()));
+    assert!(composition.cycle_candidate(CycleDirection::Backward, NOW));
     assert_eq!(text(&composition), "篙科技");
     assert_eq!(composition.cursor(), 1);
-    assert!(!Composition::default().cycle_candidate(false, false, now()));
+    assert!(!Composition::default().cycle_candidate(CycleDirection::Forward, NOW));
 }
 
-fn found(position: usize, reading: &str, value: &str) -> PrefixSearch {
-    PrefixSearch::Found {
-        position,
-        reading: reading.to_owned(),
-        value: value.to_owned(),
-    }
+/// The position and the prefix that phrases continue.
+fn found(composition: &Composition, dictionary: &Dictionary) -> Option<(usize, String, String)> {
+    completions::before_cursor(composition, dictionary)
+        .map(|found| (found.position, found.prefix.reading, found.prefix.value))
+}
+
+fn prefix(position: usize, reading: &str, value: &str) -> (usize, String, String) {
+    (position, reading.to_owned(), value.to_owned())
 }
 
 #[test]
@@ -220,17 +226,14 @@ fn the_longest_prefix_before_the_cursor_is_completed() {
     let search = |readings: &str, cursor| {
         let mut composition = typed(&dictionary, readings);
         composition.set_cursor(cursor);
-        completions::prefix_before_cursor(&composition, &dictionary)
+        found(&composition, &dictionary)
     };
-    assert_eq!(search("ㄍㄨㄥ ㄙ", 2), found(1, "ㄍㄨㄥ-ㄙ", "公司"));
+    assert_eq!(search("ㄍㄨㄥ ㄙ", 2), Some(prefix(1, "ㄍㄨㄥ-ㄙ", "公司")));
     // Only "公" is before the cursor, and nothing begins with it alone.
-    assert_eq!(search("ㄍㄨㄥ ㄙ", 1), found(0, "ㄍㄨㄥ", "公"));
-    assert_eq!(
-        search("ㄋㄧㄢˊ ㄓㄨㄥ ㄍㄠ", 3),
-        PrefixSearch::NothingContinues
-    );
-    assert_eq!(search("ㄍㄨㄥ ㄙ", 0), PrefixSearch::NoWord);
-    assert_eq!(search("ㄏㄨㄛˇ ㄧㄢˋ", 2), PrefixSearch::NoWord);
+    assert_eq!(search("ㄍㄨㄥ ㄙ", 1), Some(prefix(0, "ㄍㄨㄥ", "公")));
+    assert_eq!(search("ㄋㄧㄢˊ ㄓㄨㄥ ㄍㄠ", 3), None);
+    assert_eq!(search("ㄍㄨㄥ ㄙ", 0), None);
+    assert_eq!(search("ㄏㄨㄛˇ ㄧㄢˋ", 2), None);
 }
 
 fn completion(reading: &str, value: &str) -> Completion {
@@ -263,7 +266,7 @@ fn a_completion_keeps_the_words_around_its_prefix() {
     let words = sample_dictionary("ㄐㄧㄤˇ 獎 -1\nㄐㄧㄣ 金 -1\n");
     let words = Words {
         dictionary: &words,
-        now: now(),
+        now: NOW,
     };
     let mut composition = typed(&dictionary, "ㄍㄠ ㄋㄧㄢˊ ㄓㄨㄥ");
     assert_eq!(text(&composition), "高年中");
@@ -332,8 +335,8 @@ fn a_part_of_a_shown_word_that_is_not_a_word_is_completed() {
     assert_eq!(text(&composition), "年高科技");
     composition.set_cursor(3);
     assert_eq!(
-        completions::prefix_before_cursor(&composition, &dictionary),
-        found(2, "ㄍㄠ-ㄎㄜ", "高科")
+        found(&composition, &dictionary),
+        Some(prefix(2, "ㄍㄠ-ㄎㄜ", "高科"))
     );
     let prefix = Word {
         reading: "ㄍㄠ-ㄎㄜ",
@@ -492,16 +495,12 @@ fn a_cursor_inside_a_word_of_another_length_is_between_readings() {
 }
 
 fn annotator(variants: &str, pua: &str) -> Annotator {
-    let mut annotator = Annotator::default();
-    let header = "# format org.openvanilla.mcbopomofo.sorted\n";
-    for (database, rows) in [
-        (AnnotationDatabase::Variants, variants),
-        (AnnotationDatabase::PuaBlocks, pua),
-    ] {
-        let text = format!("{header}{rows}");
-        assert!(annotator.load(database, TextSource::Memory(text.as_bytes())));
-    }
-    annotator
+    let with_header = |rows| format!("# format org.openvanilla.mcbopomofo.sorted\n{rows}");
+    let (variants, pua) = (with_header(variants), with_header(pua));
+    annotator_of(
+        TextSource::Memory(variants.as_bytes()),
+        TextSource::Memory(pua.as_bytes()),
+    )
 }
 
 #[test]
@@ -513,11 +512,7 @@ fn annotated_text_moves_the_cursor_and_skips_words_of_another_length() {
     let composed = composition.composed(FontAnnotation::On(Some(&annotator)));
     assert_eq!(composed.text, "高高喜歡");
     assert_eq!(composed.cursor, "高高".len());
-    let used = AnnotationUse {
-        variant_selector: true,
-        pua: false,
-    };
-    assert_eq!(composed.annotation, Some(used));
+    assert_eq!(composed.annotation, Some(AnnotationUse::VariantSelector));
     let without_annotator = composition.composed(FontAnnotation::On(None));
     assert_eq!(without_annotator.text, "高喜歡");
 }
@@ -531,8 +526,12 @@ fn a_marking_splits_the_text_in_either_direction() {
         let marking = composition.marking(words(&dictionary), begin, FontAnnotation::Off);
         assert_eq!(marking.text, "高科技");
         assert_eq!(marking.cursor, cursor * "高".len());
-        assert_eq!([marking.head, marking.marked], ["高", "科技"]);
-        assert_eq!(marking.readings, ["ㄎㄜ", "ㄐㄧˋ"]);
+        let head = &marking.text[..marking.marked.start];
+        assert_eq!(
+            [head, &marking.text[marking.marked.clone()]],
+            ["高", "科技"]
+        );
+        assert_eq!(marking.reading, "ㄎㄜ-ㄐㄧˋ");
         assert_eq!(marking.status, MarkingStatus::AlreadyExists);
     }
 }
@@ -656,11 +655,7 @@ fn annotated_text_reports_private_use_glyphs() {
     let composition = typed(&dictionary, "ㄍㄠ _punctuation_< ㄎㄜ");
     let composed = composition.composed(FontAnnotation::On(Some(&annotator)));
     assert_eq!(composed.text, "高高注，科");
-    let used = AnnotationUse {
-        variant_selector: true,
-        pua: true,
-    };
-    assert_eq!(composed.annotation, Some(used));
+    assert_eq!(composed.annotation, Some(AnnotationUse::Pua));
 }
 
 #[test]
@@ -707,10 +702,8 @@ fn the_unfinished_reading_can_be_read() {
 #[test]
 fn usage_is_kept_in_the_file_at_its_path() {
     let dictionary = dictionary();
-    let path = std::env::temp_dir().join(format!(
-        "mcbopomofo-composition-usage-{}",
-        std::process::id()
-    ));
+    let directory = TemporaryDirectory::new();
+    let path = directory.file();
     let mut recording = Composition::default();
     recording.set_usage_path(Some(path.clone()));
     for _ in 0..2 {
@@ -719,10 +712,9 @@ fn usage_is_kept_in_the_file_at_its_path() {
 
     let mut composition = typed(&dictionary, "ㄓㄨㄥ");
     composition.set_usage_path(Some(path.clone()));
-    assert_eq!(values(&composition, true)[0], "鐘");
+    assert_eq!(values(&mut composition, true)[0], "鐘");
     composition.set_usage_path(None);
-    assert_eq!(values(&composition, true)[0], "中");
-    std::fs::remove_file(path).unwrap();
+    assert_eq!(values(&mut composition, true)[0], "中");
 }
 
 #[test]
@@ -732,7 +724,7 @@ fn a_word_with_the_lowest_remembered_score_or_less_is_not_remembered() {
     for (chosen, expected) in [("跡", "際"), ("寂", "寂")] {
         let mut composition = Composition::default();
         compose(&mut composition, words, "ru4", true);
-        composition.choose("ㄐㄧˋ", chosen, CursorAfterChoice::At(1), now());
+        composition.choose("ㄐㄧˋ", chosen, CursorAfterChoice::At(1), NOW);
         composition.clear();
         compose(&mut composition, words, "ru4", true);
         assert_eq!(text(&composition), expected);

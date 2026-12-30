@@ -8,6 +8,8 @@ pub const RETURN: u8 = b'\r';
 pub const ESCAPE: u8 = 0x1B;
 pub const SPACE: u8 = b' ';
 pub const DELETE: u8 = 0x7F;
+/// Shift+1 to Shift+0 on the US layout.
+pub const SHIFTED_DIGITS: &[u8] = b"!@#$%^&*()";
 
 /// The keys that have no character.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -3,6 +3,8 @@
 //! The most likely words for the readings, as they were when the grid was
 //! walked.
 
+use crate::punctuation::is_symbol_reading;
+
 #[derive(Debug)]
 pub struct WalkedNode {
     pub reading: String,
@@ -16,9 +18,22 @@ pub struct WalkedNode {
     pub is_overridden: bool,
 }
 
+impl WalkedNode {
+    pub fn is_symbol(&self) -> bool {
+        is_symbol_reading(&self.reading)
+    }
+
+    /// Whether each reading can be told which character of the value is its own.
+    pub fn has_character_per_reading(&self) -> bool {
+        self.value.chars().count() == self.length
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodePosition {
     pub index: usize,
+    /// The cursor position right before the node.
+    pub start: usize,
     /// The cursor position right after the node.
     pub end: usize,
 }
@@ -58,15 +73,18 @@ impl Walk {
             return None;
         }
         if cursor > 0 && cursor >= self.reading_count - 1 {
+            let last = self.nodes.len() - 1;
             return Some(NodePosition {
-                index: self.nodes.len() - 1,
+                index: last,
+                start: self.reading_count - self.nodes[last].length,
                 end: self.reading_count,
             });
         }
         let mut end = 0;
         self.nodes.iter().enumerate().find_map(|(index, node)| {
+            let start = end;
             end += node.length;
-            (end > cursor).then_some(NodePosition { index, end })
+            (end > cursor).then_some(NodePosition { index, start, end })
         })
     }
 }
