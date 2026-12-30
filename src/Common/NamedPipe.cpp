@@ -38,6 +38,7 @@ constexpr DWORD kBufferSize = 4096;
 constexpr size_t kMaximumMessageSize = 1024 * 1024;
 constexpr DWORD kConnectTimeoutMs = 1000;
 constexpr DWORD kCreationRetryMs = 100;
+constexpr DWORD kStopRetryMs = 10;
 
 UniqueHandle Own(HANDLE handle) {
   return UniqueHandle(handle == INVALID_HANDLE_VALUE ? nullptr : handle);
@@ -156,13 +157,20 @@ void NamedPipeServer::Start() {
 void NamedPipeServer::Stop() {
   running_ = false;
   if (hThread_) {
-    // Connecting ends the wait for a client. Nothing is sent, so this cannot
-    // block.
-    Open(pipeName_);
-
-    WaitForSingleObject(hThread_, 1000);
+    while (WaitForSingleObject(hThread_, kStopRetryMs) == WAIT_TIMEOUT) {
+      CancelPipeOperation();
+    }
     CloseHandle(hThread_);
     hThread_ = nullptr;
+  }
+}
+
+// A client that stays silent would keep the thread waiting. The callback is
+// never interrupted, because it may be writing files.
+void NamedPipeServer::CancelPipeOperation() {
+  const std::unique_lock<std::mutex> lock(callbackMutex_, std::try_to_lock);
+  if (lock) {
+    CancelSynchronousIo(hThread_);
   }
 }
 
@@ -192,9 +200,14 @@ void NamedPipeServer::ServerLoop() {
 
 void NamedPipeServer::Serve(HANDLE pipe) {
   const std::optional<std::string> request = ReadMessage(pipe);
-  if (request && WriteMessage(pipe, callback_(*request))) {
+  if (request && WriteMessage(pipe, Respond(*request))) {
     FlushFileBuffers(pipe);
   }
+}
+
+std::string NamedPipeServer::Respond(const std::string& request) {
+  const std::lock_guard<std::mutex> lock(callbackMutex_);
+  return callback_(request);
 }
 
 // --- NamedPipeClient ---

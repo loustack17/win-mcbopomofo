@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <windows.h>
 
+#include <atomic>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -32,6 +33,12 @@ int CountFailedCalls(const std::string& pipeName, const std::string& caller,
     }
   }
   return failed;
+}
+
+UniqueHandle OpenPipe(const std::string& pipeName) {
+  HANDLE pipe = CreateFileA(pipeName.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                            nullptr, OPEN_EXISTING, 0, nullptr);
+  return UniqueHandle(pipe == INVALID_HANDLE_VALUE ? nullptr : pipe);
 }
 
 }  // namespace
@@ -107,6 +114,52 @@ TEST(PipeTest, MessagesOfAnyLengthArriveWhole) {
     EXPECT_TRUE(client.Call(request, response)) << length;
     EXPECT_EQ(response, Echo(request)) << length;
   }
+}
+
+TEST(PipeTest, StopWaitsForTheRequestBeingHandled) {
+  const std::string pipeName = PipeName("StopHandling");
+  std::atomic<bool> started = false;
+  std::atomic<bool> finished = false;
+  NamedPipeServer server(pipeName, [&](const std::string& request) {
+    started = true;
+    Sleep(1500);
+    finished = true;
+    return request;
+  });
+  server.Start();
+  std::thread client([&] { CountFailedCalls(pipeName, "key", 1); });
+  while (!started) {
+    Sleep(1);
+  }
+
+  server.Stop();
+
+  EXPECT_TRUE(finished);
+  client.join();
+}
+
+TEST(PipeTest, StopDoesNotWaitForASilentClient) {
+  const std::string pipeName = PipeName("StopSilent");
+  NamedPipeServer server(pipeName, Echo);
+  server.Start();
+  const UniqueHandle client = OpenPipe(pipeName);
+  ASSERT_TRUE(client);
+  Sleep(100);
+
+  server.Stop();
+}
+
+TEST(PipeTest, StopDoesNotWaitForAnUnreadReply) {
+  const std::string pipeName = PipeName("StopUnread");
+  NamedPipeServer server(pipeName, Echo);
+  server.Start();
+  const UniqueHandle client = OpenPipe(pipeName);
+  ASSERT_TRUE(client);
+  DWORD written = 0;
+  ASSERT_TRUE(WriteFile(client.get(), "key", 3, &written, nullptr));
+  Sleep(100);
+
+  server.Stop();
 }
 
 TEST(PipeTest, ClientFailureOnMissingServer) {

@@ -29,6 +29,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace McBopomofo {
@@ -50,14 +51,18 @@ class NamedPipeServer {
 
   // Clients can connect as soon as this returns.
   void Start();
+  // Returns after the request being served, if any, has been handled.
   void Stop();
 
  private:
   void ServerLoop();
   void Serve(HANDLE pipe);
+  std::string Respond(const std::string& request);
+  void CancelPipeOperation();
 
   std::string pipeName_;
   MessageCallback callback_;
+  std::mutex callbackMutex_;
   UniqueHandle listening_;
   HANDLE hThread_;
   std::atomic<bool> running_;
