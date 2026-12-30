@@ -38,7 +38,7 @@ Why the label stayed behind: an editor that loses the focus ends the composition
 
 ## Next
 
-In progress: a faster CI on `ci/faster-build` (no coverage run, no Debug build of the programs, parallel compiling, older runs of a pull request cancelled, no second run after a merge into `rust`). `rust` first, then `master` once it is measured.
+In progress: PR #21 brings the faster CI of PR #20 (merged into `rust`) to `master`. On `rust` a run went from 10 to 12 minutes to about 7.5. A merge into `rust` is no longer built again: take the test installer from the run of the pull request, or start `fork-ci.yml` by hand on `rust`. Most of the remaining time is the MSI, which builds three architectures one after another.
 
 Then, when the maintainer asks:
 
@@ -88,4 +88,4 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 ## Branches the maintainer can delete
 
-`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
+`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/dictionary-line-endings`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`, `refactor/remove-test-ffi`, `ci/faster-build`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.
