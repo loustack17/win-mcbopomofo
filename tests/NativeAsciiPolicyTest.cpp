@@ -53,10 +53,38 @@ TEST(NativeAsciiPolicyTest, RequiresEmptyStateBeforeAndAfterServerUpdate) {
   state.candidates = {"候選"};
   EXPECT_FALSE(ShouldCommitNativeAscii(empty, state, '1', false,
                                        false));
-  state = EmptyState();
-  state.commitString = "已提交";
-  EXPECT_FALSE(ShouldCommitNativeAscii(empty, state, '1', false,
-                                       false));
+}
+
+// The server declined the key but finished a text, which the key follows.
+TEST(NativeAsciiPolicyTest, TypesDeclinedKeyAfterFinishedText) {
+  const auto empty = EmptyState();
+  auto after = EmptyState();
+  after.commitString = "已提交";
+  EXPECT_TRUE(ShouldCommitNativeAscii(empty, after, '1', false, false));
+  EXPECT_TRUE(ShouldCommitNativeAscii(empty, after, '!', false, true));
+
+  auto composing = EmptyState();
+  composing.composingBuffer = "ㄅ";
+  EXPECT_TRUE(ShouldCommitNativeAscii(composing, after, '1', false, true));
+  auto choosing = EmptyState();
+  choosing.candidates = {"候選"};
+  EXPECT_TRUE(ShouldCommitNativeAscii(choosing, after, '.', false, true));
+
+  auto consumed = after;
+  consumed.consumed = true;
+  EXPECT_FALSE(ShouldCommitNativeAscii(composing, consumed, '1', false, true));
+  EXPECT_FALSE(ShouldCommitNativeAscii(composing, after, '1', true, true));
+  auto stillComposing = after;
+  stillComposing.composingBuffer = "ㄅ";
+  EXPECT_FALSE(
+      ShouldCommitNativeAscii(composing, stillComposing, '1', false, true));
+  auto stillChoosing = after;
+  stillChoosing.candidates = {"候選"};
+  EXPECT_FALSE(
+      ShouldCommitNativeAscii(composing, stillChoosing, '1', false, true));
+  for (const unsigned ascii : {'a', 'Z', ' ', '\0'}) {
+    EXPECT_FALSE(ShouldCommitNativeAscii(composing, after, ascii, false, true));
+  }
 }
 
 TEST(NativeAsciiPolicyTest, RefusesKeysConsumedByServer) {
