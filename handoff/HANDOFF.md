@@ -2,7 +2,7 @@
 
 State on 2026-12-30. Check GitHub first; it may have moved on.
 
-This branch, `handoff/claude-code`, is `fix/typing-in-windows` plus `CLAUDE.md`, `.claude/` and `handoff/`. Never merge those three into `rust` or `master`. Do the work on the branch it belongs to and keep this branch as the source of rules and tools (`git worktree add ../work <branch>`, then run `REPO=../work handoff/check.sh ...`).
+This branch, `handoff/claude-code`, holds `CLAUDE.md`, `.claude/` and `handoff/`. The other files on it are an old copy of `rust`; read and change the code on `rust` or `master`. Never merge those three into `rust` or `master`. Do the work on the branch it belongs to and keep this branch as the source of rules and tools (`git worktree add ../work <branch>`, then run `REPO=../work handoff/check.sh ...`).
 
 ## Goal
 
@@ -24,44 +24,44 @@ The maintainer (GitHub `loustack17`) uses this input method every day. All maint
 ## Done
 
 - Input engine, key handling and input states are Rust (PRs up to #14, all in `rust`).
-- PR #15 is in `master` (1.0.0-beta.11, not released): the server had no pipe instance between two requests, so keys were lost while other programs used the input method.
+- Typing in windows: keys lost while other programs used the input method, text cleared or moved when switching programs, `[數字] 12` or a space left behind, number pad and half-width punctuation without output. In `rust` with PR #16 (2.0.0-alpha.12, CI artifact) and in `master` with PRs #15 and #17. The original brief is `handoff/typing-brief.md`.
+- 1.0.0-beta.11 was released from `master` on 2026-12-30 (`fa027e5`). The next change to `master` that ships needs beta.12 and Windows revision 12.
+- `tests/typing` types into real windows of the installed MSI, 102 scenarios, run by `fork-ci.yml` on both branches. Both passed all of them on three fresh machines.
 
-## In progress: `fix/typing-in-windows` (base `rust`, no pull request yet, 2.0.0-alpha.12)
+Why the label stayed behind: an editor that loses the focus ends the composition itself, before our reset runs, and keeps what it shows. `McBopomofoTIP::OnCompositionTerminated` now asks the server at that moment what should remain and replaces the shown text.
 
-Three commits: the pipe fix, the typing tests (`tests/typing`, run by `fork-ci.yml`), and the fixes for what those tests found. The design is in `handoff/typing-brief.md`.
+`rust` and `master` differ on purpose:
 
-Windows run 52682770971 on two of three fresh machines (the third was still running): 92 scenarios, 8 failed on each; repeated fast typing had no failure.
+- `CompositionOwner` is Rust on `rust` and C++ on `master`, as each branch's `AGENTS.md` asks.
+- `master` has the old C++ engine. Of the older engine bugs fixed on `rust` (F1 to F10 in `handoff/tools/compare/fix.py`), it has F3, F4, F7 and the boost and exclude menu part of F1. The rest was not ported, and not checked on `master`.
 
-| Finding (all also in 1.0.0-beta.10) | State |
-|---|---|
-| A late reset from the program that lost the focus cleared what the next program was typing (你好 became 以好). Proven by server logs, run 52664064453. | Fixed: clients have an id, `CompositionOwner` decides |
-| Number pad and half-width punctuation with nothing composed gave no character | Fixed |
-| Leaving the punctuation list or number input by a focus change leaves "你　" or "[數字] 12" behind | **Not fixed**: 8 failures, 4 scenarios in EDIT and RICHEDIT50W |
+## Next
 
-The third one: the reset reply is now applied to the context of the composition instead of the focused one, but the text stays. Not yet known why. Check first whether `resetServerState_` runs before the host ends the composition (`OnCompositionTerminated` clears `pComposition_`), and whether the synchronous edit session is refused at that moment (`LogDiagnostic` "edit-request"). Do not weaken the scenarios.
+Nothing is in progress. In this order, when the maintainer asks:
 
-Next steps:
+1. Port the C++ tests that use the test-only FFI to Rust, then remove that interface.
+2. Next migration part: Server settings and dictionary loading; then the rest of the Server, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md` on `rust`.
 
-1. Fix that, then a run with every scenario green on three machines. `ci/typing-check` is `fix/typing-in-windows` plus a workflow that runs on push; push there to start a run.
-2. Simplify pass and an Opus review of the whole branch. Not done yet. Look closely at how `CompositionOwner` keeps text for a client that lost the composition, and at messages from DLLs of the previous version, which stay loaded until programs restart.
-3. Pull request into `rust`, call both reviewers, ask before merging.
-4. Suggested to the maintainer, not decided: port the same three fixes to `master` and release them together with beta.11.
+C++ left on `rust` without tests, in lines: Server 6,900, Common 1,000, ConfigApp 3,000 (1,700 of them `resource.h`), Client 4,700. The input engine is done.
 
-## After that
+## Real typing on three Windows machines
 
-- Port the C++ tests that use the test-only FFI to Rust, then remove that interface.
-- Next migration part: Server settings and dictionary loading; then the rest of the Server, ConfigApp, and the Client (TSF DLL) last. See `docs/maintenance-direction.md`.
+`handoff/ci/` holds the files of the CI-only branch. On a branch `ci/typing-check` made from the work branch: put `typing-check.yml` in `.github/workflows/` and `repeat-typing.ps1` in `.github/`, apply `typing-diagnostics.patch`, commit and push. Never put them in a pull request. For `master`, remove the "Install Rust toolchain" step.
+
+A run takes about 15 minutes. Each repeated round stops after 60 seconds and the job after 30 minutes. Put a limit on every wait: one stalled run cost an hour because the wait had none.
 
 ## Open questions for the maintainer
 
 - cubic: upgrade, wait, or another reviewer?
 - 32-bit programs on 64-bit Windows cannot use the input method: `installer.wxs` registers the x86 DLL only when `NOT VersionNT64`.
+- Tests cover x64 only, with simulated keys in plain editors and Notepad. LINE, browsers and Word have not been tried.
 - The fix for dictionary files with CRLF line ends is only in `rust`; also in `master`?
 
 Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word choices, automated Chinese release notes.
 
 ## Known, left alone
 
+- If the server restarts in the middle of a composition, text that is not committed yet can be cleared when the focus changes.
 - Anyone on the machine may open the pipe, and a client has no read timeout, so a hung server blocks the program that is typing.
 - `tests/test_cocreate.cpp`, `tests/RegisterCategories.cpp` and `scripts/enable_tip.ps1` use an old class id and nothing runs them.
 
@@ -71,7 +71,7 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 
 | Command | Expected |
 |---|---|
-| `handoff/check.sh rust` | clippy clean, 232 tests |
+| `handoff/check.sh rust` | clippy clean, 241 tests |
 | `handoff/check.sh cpp` | 119 + 23 + 5 tests |
 | `handoff/check.sh pipe` | 9 tests, under Wine |
 | `cd handoff/tools/compare && SEEDS=200 EVENTS=500 ./run.sh fixes; ./run.sh all` | old and new engine give the same result |
@@ -79,9 +79,12 @@ Do not start unasked: the Enshrouded problem (never inspect PUBG), wrong word ch
 `run.sh all` ends with `exit=1` because of a few sequences around number pad symbols such as `c3`, where the new engine deliberately differs: they can no longer be looked up, boosted or excluded as words. Any other difference is a bug. Run `fixes` before `all`.
 
 - The pinned Rust 1.100.0 could not be downloaded in the old environment, so the scripts use `stable`. CI has a newer clippy: avoid `for i in a..b { x[i] }` and `assert!(x.is_empty())` on slices.
+- `check.sh rust` and `cpp` need the `rust` branch. The C++ engine tests of `master` run in CI only.
 - Windows builds, the MSI and real typing only run on GitHub Actions. `fork-ci.yml` runs for pull requests.
+- A cloud session cannot edit a GitHub release (403). Publish with `fork-ci.yml` on `master` and `publish_release=true`, only when the maintainer asks; the maintainer then pastes the Chinese release notes.
+- The proxy adds a "Generated by Claude Code" footer to pull requests and comments; it cannot be removed from the session.
 - `gh pr` and `gh issue` do not work through the proxy; use `gh api repos/loustack17/win-mcbopomofo/...`.
 
-## Branches to delete when the work is merged
+## Branches the maintainer can delete
 
-`ci/typing-check`, `ci/typing-probe`, `fix/lost-keys`, `refactor/simplify-engine`, and this one.
+`ci/typing-check`, `ci/typing-check-master`, `ci/typing-probe`, `fix/lost-keys`, `fix/typing-in-windows-master`, `refactor/simplify-engine`. Their work is merged or saved here, apart from the tracing in `ci/typing-probe`, which only served the diagnosis.

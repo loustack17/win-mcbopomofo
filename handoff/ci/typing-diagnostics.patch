@@ -1,0 +1,26 @@
+diff --git a/tests/typing/InputMethod.cpp b/tests/typing/InputMethod.cpp
+index 7b26b65..1f01852 100644
+--- a/tests/typing/InputMethod.cpp
++++ b/tests/typing/InputMethod.cpp
+@@ -6,6 +6,7 @@
+ #include <windows.h>
+ 
+ #include <cctype>
++#include <cstdlib>
+ #include <filesystem>
+ #include <fstream>
+ 
+@@ -114,8 +115,11 @@ void ResetInputMethod(const std::string& settings) {
+   const std::filesystem::path directory = UserDirectory();
+   std::filesystem::remove_all(directory);
+   std::filesystem::create_directories(directory);
+-  if (!settings.empty()) {
+-    std::ofstream(directory / L"mcbopomofo.ini") << "[General]\n" << settings;
++  const bool logs = std::getenv("TYPING_DIAGNOSTICS") != nullptr;
++  if (!settings.empty() || logs) {
++    std::ofstream(directory / L"mcbopomofo.ini")
++        << (logs ? "[Server]\nLoggingEnabled=1\n" : "") << "[General]\n"
++        << settings;
+   }
+   StartServer();
+ }

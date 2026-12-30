@@ -1,0 +1,71 @@
+name: Typing check
+on:
+  push:
+    branches: [ci/typing-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - name: Install Rust toolchain
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Configure CMake
+        run: cmake -B build -S . -A x64
+      - name: Build
+        run: cmake --build build --config Debug
+      - name: Run tests
+        run: ctest --test-dir build -C Debug --output-on-failure
+      - name: Install WiX Toolset
+        run: |
+          winget install --id WiXToolset.WiXCLI --accept-package-agreements --accept-source-agreements
+          $env:Path += ";C:\Program Files\WiX Toolset v7.0\bin"
+          wix eula accept wix7
+      - name: Build MSI Installer
+        run: .\build_msi.ps1
+      - name: Run the fork CI typing step
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:RELEASE_VERSION = (Get-Content build/generated/version.json -Raw | ConvertFrom-Json).version
+          pip install --quiet pyyaml
+          $step = python -c "import yaml; steps = yaml.safe_load(open('.github/workflows/fork-ci.yml', encoding='utf-8'))['jobs']['build']['steps']; print(next(s['run'] for s in steps if s.get('name') == 'Type into the Installed Build'))"
+          if ($LASTEXITCODE -ne 0 -or -not $step) { throw 'cannot read the step' }
+          Set-Content "$env:RUNNER_TEMP\step.ps1" $step
+          pwsh -File "$env:RUNNER_TEMP\step.ps1"
+          exit $LASTEXITCODE
+      - name: Show the events when a composition is left
+        if: always()
+        shell: pwsh
+        run: |
+          $env:TYPING_DIAGNOSTICS = '1'
+          foreach ($part in 'leave ', 'host ends') {
+            build/bin/Debug/TypingTest.exe --delete-user-data $part
+          }
+          Get-ChildItem "$env:TEMP\mcbopomofo_tip_diagnostics.log*" | Sort-Object LastWriteTime | Get-Content
+          exit 0
+      - name: Repeat leaving for another program
+        if: always()
+        timeout-minutes: 6
+        shell: pwsh
+        run: .github/repeat-typing.ps1 -Part 'for another program' -Count 25
+      - name: Repeat fast typing
+        if: always()
+        timeout-minutes: 6
+        shell: pwsh
+        run: .github/repeat-typing.ps1 -Part 'fast typing' -Count 35
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: repeat-${{ matrix.round }}
+          path: ${{ runner.temp }}/repeat
+          if-no-files-found: ignore
