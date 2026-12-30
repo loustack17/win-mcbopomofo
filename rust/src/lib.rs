@@ -9,6 +9,7 @@ mod code_page;
 mod completions;
 mod composed_text;
 mod composition;
+mod composition_owner;
 mod dictionary;
 mod features;
 mod ffi;

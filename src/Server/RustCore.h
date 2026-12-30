@@ -259,6 +259,18 @@ void mcb_session_reset(void* session, McbSources sources,
 void mcb_session_view(const void* session, McbViewReceiver receiver,
                       McbTextReceiver candidates);
 
+// Which client the one composing state belongs to, and the texts finished for
+// the other clients.
+void* mcb_composition_owner_new();
+void mcb_composition_owner_free(void* owner);
+bool mcb_composition_owner_is(const void* owner, uint64_t client);
+// Keeps finished, if not empty, for the previous owner.
+void mcb_composition_owner_hand_over(void* owner, uint64_t client,
+                                     McbUtf8Slice finished);
+// Removes the oldest text kept for the client and passes it, or an empty one.
+void mcb_composition_owner_take_text(void* owner, uint64_t client,
+                                     McbTextReceiver receiver);
+
 }  // extern "C"
 
 namespace McBopomofo {

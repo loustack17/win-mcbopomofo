@@ -205,6 +205,10 @@ bool IsHostEditingKey(WPARAM wParam) {
   }
 }
 
+bool IsNumberPadKey(WPARAM wParam) {
+  return wParam >= VK_NUMPAD0 && wParam <= VK_DIVIDE;
+}
+
 bool IsShiftKey(WPARAM wParam) {
   switch (wParam) {
     case VK_SHIFT:
@@ -391,12 +395,27 @@ std::string CurrentProcessNameUtf8() {
   return McBopomofo::Utf16ToUtf8(processPath);
 }
 
+HRESULT SetCompositionText(ITfComposition* composition, TfEditCookie ec,
+                           const std::string& text) {
+  ITfRange* range = nullptr;
+  HRESULT hr = composition->GetRange(&range);
+  if (SUCCEEDED(hr)) {
+    const std::wstring wideText = McBopomofo::Utf8ToUtf16(text);
+    hr = range->SetText(ec, 0, wideText.c_str(),
+                        static_cast<LONG>(wideText.length()));
+    range->Release();
+  }
+  return hr;
+}
+
 }  // namespace
 
 McBopomofoTIP::McBopomofoTIP()
     : cRef_(1),
       ptim_(nullptr),
       tid_(TF_CLIENTID_NULL),
+      serverClientId_((static_cast<uint64_t>(GetCurrentProcessId()) << 32) |
+                      GetCurrentThreadId()),
       dwThreadMgrEventSinkCookie_(TF_INVALID_COOKIE),
       dwThreadFocusSinkCookie_(TF_INVALID_COOKIE),
       dwOpenCloseCompartmentEventSinkCookie_(TF_INVALID_COOKIE),
@@ -572,7 +591,6 @@ STDAPI McBopomofoTIP::ActivateEx(ITfThreadMgr* ptim, TfClientId tid,
   }
 
   updateProcessDisabledState_();
-  hostProcessName_ = CurrentProcessNameUtf8();
 
   ptim_ = ptim;
   ptim_->AddRef();
@@ -781,9 +799,10 @@ STDAPI McBopomofoTIP::OnTestKeyDown(ITfContext* pic, WPARAM wParam,
     return S_OK;
   }
 
-  // If the composition buffer is empty, do not swallow control or editing
-  // keys, allowing them to pass through to the host application safely.
-  if (IsHostEditingKey(wParam) || wParam == VK_SPACE) {
+  // If the composition buffer is empty, do not swallow the keys that the server
+  // would decline, allowing them to pass through to the host application.
+  if (IsHostEditingKey(wParam) || IsNumberPadKey(wParam) ||
+      wParam == VK_SPACE) {
     *pfEaten = FALSE;
     return S_OK;
   }
@@ -841,6 +860,7 @@ STDAPI McBopomofoTIP::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam,
   }
 
   McBopomofo::IPC::KeyEventPayload req;
+  req.clientId = serverClientId_;
   HWND contextHwnd = GetContextWindow(pic);
   req.vk = (unsigned int)wParam;
   req.shift = IsShiftPressed(keyboardState);
@@ -885,18 +905,18 @@ STDAPI McBopomofoTIP::OnKeyDown(ITfContext* pic, WPARAM wParam, LPARAM lParam,
       //     lastState_.consumed, lastState_.commitString.c_str(),
       //     lastState_.composingBuffer.c_str());
 
-      if (lastState_.consumed || hasCommit) {
-        applyStateToContext_(pic, lastState_, "");
-      } else if (McBopomofo::TSF::ShouldCommitNativeAscii(
-                     hostProcessName_, previousState, lastState_, req.ascii,
-                     IsOtherModifierPressed(keyboardState),
-                     pComposition_ != nullptr)) {
+      if (McBopomofo::TSF::ShouldCommitNativeAscii(
+              previousState, lastState_, req.ascii,
+              IsOtherModifierPressed(keyboardState),
+              pComposition_ != nullptr)) {
         auto literalState = lastState_;
         literalState.consumed = true;
-        literalState.commitString.assign(1, static_cast<char>(req.ascii));
+        literalState.commitString.push_back(static_cast<char>(req.ascii));
         const bool written = applyStateToContext_(pic, literalState, "native-ascii ");
         *pfEaten = written ? TRUE : FALSE;
         LogDiagnostic("native-ascii written=%d", written);
+      } else if (lastState_.consumed || hasCommit) {
+        applyStateToContext_(pic, lastState_, "");
       }
     } else {
       LogDiagnostic("key-down IPC response invalid");
@@ -997,12 +1017,46 @@ STDAPI McBopomofoTIP::OnChange(REFGUID rguid) {
 
 STDAPI McBopomofoTIP::OnCompositionTerminated(TfEditCookie ecWrite,
                                               ITfComposition* pComposition) {
-  UNREFERENCED_PARAMETER(ecWrite);
-  if (pComposition_ == pComposition) {
-    pComposition_->Release();
-    pComposition_ = nullptr;
+  if (pComposition_ != pComposition) {
+    return S_OK;
   }
+
+  // Changing the text can make the host call back into here, so give up the
+  // composition first and release our reference only once.
+  ITfContext* pContext = compositionContext_();
+  pComposition_ = nullptr;
+
+  // The reset replaces lastState_, so remember what the composition shows.
+  const std::string shownText = lastState_.composingBuffer;
+  auto state = requestServerReset_();
+
+  // The host keeps the shown text, which may be only a placeholder. Text that
+  // already matches is left alone, as the host may have taken it.
+  const bool replaced = state && state->commitString != shownText;
+  const HRESULT hr =
+      replaced ? SetCompositionText(pComposition, ecWrite, state->commitString)
+               : S_OK;
+  LogDiagnostic(
+      "composition-terminated shownLength=%zu replaced=%d result=0x%08X",
+      shownText.size(), replaced, static_cast<unsigned int>(hr));
+
+  if (pContext) {
+    if (state) {
+      closeStateUi_(pContext, ecWrite, *state);
+    }
+    pContext->Release();
+  }
+  pComposition->Release();
   return S_OK;
+}
+
+void McBopomofoTIP::closeStateUi_(ITfContext* context, TfEditCookie ec,
+                                  McBopomofo::IPC::StateUpdatePayload state) {
+  // The caller already holds an edit cookie, so no edit session is requested.
+  state.commitString.clear();
+  CStateEditSession* pEditSession = new CStateEditSession(context, this, state);
+  pEditSession->DoEditSession(ec);
+  pEditSession->Release();
 }
 
 #include "DisplayAttributeInfo.h"
@@ -1116,27 +1170,47 @@ bool McBopomofoTIP::applyStateToContext_(
 }
 
 void McBopomofoTIP::resetServerState_() {
-  // LogMessage("Sending RESET command to server");
+  LogDiagnostic("reset-state composition=%d", pComposition_ != nullptr);
+  auto state = requestServerReset_();
+  if (!state) {
+    return;
+  }
+
+  ITfContext* pContext = compositionContext_();
+  if (!pContext) {
+    // There is nothing to write into: the edit session only closes the
+    // candidate list and the tooltip.
+    state->commitString.clear();
+    GetFocusedContext(ptim_, &pContext);
+  }
+  if (pContext) {
+    applyStateToContext_(pContext, *state, "Reset ");
+    pContext->Release();
+  }
+}
+
+std::optional<McBopomofo::IPC::StateUpdatePayload>
+McBopomofoTIP::requestServerReset_() {
   McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
   std::string response;
-  if (pipe.Call(McBopomofo::IPC::SerializeReset(), response)) {
-    // LogMessage("Reset response received");
-    McBopomofo::IPC::StateUpdatePayload state;
-    if (McBopomofo::IPC::DeserializeStateUpdate(response, state)) {
-      lastState_ = state;
-      // LogMessage("Reset state: CommitStr='%s', CompStr='%s'",
-      //            state.commitString.c_str(), state.composingBuffer.c_str());
-
-      ITfContext* pContext = nullptr;
-      if (GetFocusedContext(ptim_, &pContext)) {
-        applyStateToContext_(pContext, state, "Reset ");
-        pContext->Release();
-      } else {
-        // LogMessage("Reset could not acquire focused context for edit
-        // session");
-      }
-    }
+  McBopomofo::IPC::StateUpdatePayload state;
+  if (!pipe.Call(McBopomofo::IPC::SerializeReset({serverClientId_}),
+                 response) ||
+      !McBopomofo::IPC::DeserializeStateUpdate(response, state)) {
+    return std::nullopt;
   }
+  lastState_ = state;
+  return state;
+}
+
+ITfContext* McBopomofoTIP::compositionContext_() const {
+  ITfContext* context = nullptr;
+  ITfRange* range = nullptr;
+  if (pComposition_ && SUCCEEDED(pComposition_->GetRange(&range))) {
+    range->GetContext(&context);
+    range->Release();
+  }
+  return context;
 }
 
 void McBopomofoTIP::RefreshLangBar() {
