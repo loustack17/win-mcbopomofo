@@ -1,5 +1,6 @@
 #include "Scenarios.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "InputMethod.h"
@@ -270,18 +271,24 @@ std::wstring SystemProgram(const wchar_t* directory, const wchar_t* name) {
   return std::wstring(windows) + L"\\" + directory + L"\\" + name;
 }
 
+void AddEditorScenario(std::vector<Scenario>& scenarios,
+                       const std::string& prefix, const wchar_t* windowClass,
+                       const Typing& typing) {
+  scenarios.push_back({prefix + typing.name, [windowClass, typing] {
+                         ResetInputMethod(typing.settings);
+                         Window window(windowClass);
+                         const auto editor = window.AddEditor();
+                         editor->Focus();
+                         typing.body(*editor);
+                       }});
+}
+
 void AddControlScenarios(std::vector<Scenario>& scenarios,
                          const ControlClass& control) {
   const std::string prefix = std::string("[") + control.name + "] ";
   const wchar_t* windowClass = control.windowClass;
   for (const Typing& typing : TypingScenarios()) {
-    scenarios.push_back({prefix + typing.name, [windowClass, typing] {
-                           ResetInputMethod(typing.settings);
-                           Window window(windowClass);
-                           const auto editor = window.AddEditor();
-                           editor->Focus();
-                           typing.body(*editor);
-                         }});
+    AddEditorScenario(scenarios, prefix, windowClass, typing);
   }
   for (const Interruption& interruption : kInterruptions) {
     const std::string leaving = prefix + "leave " + interruption.name + " for ";
@@ -315,6 +322,76 @@ void AddControlScenarios(std::vector<Scenario>& scenarios,
   }
 }
 
+constexpr UINT kToggleHalfWidthPunctuationItem = 102;
+constexpr UINT kToggleChineseConversionItem = 103;
+
+void ExpectLabel(LanguageBarButton& button, std::wstring_view expected,
+                 std::chrono::milliseconds timeout = kPatience) {
+  std::wstring actual;
+  if (!WaitUntil([&] { return (actual = button.Label()) == expected; },
+                 timeout)) {
+    throw Failure("label: expected '" + Utf8(expected) + "', actual '" +
+                  Utf8(actual) + "'");
+  }
+}
+
+void ExpectSettingsLine(std::string_view expected) {
+  Require(
+      [expected] {
+        const auto lines = SettingsFileLines();
+        return std::find(lines.begin(), lines.end(), expected) != lines.end();
+      },
+      "the settings file has no line '" + std::string(expected) + "'");
+}
+
+void TogglesHalfWidthPunctuationFromLanguageBar(Editor& editor) {
+  LanguageBarButton settings(kSettingsButton);
+  LanguageBarButton fullHalf(kFullHalfButton);
+  ExpectLabel(fullHalf, L"全");
+  settings.SelectMenuItem(kToggleHalfWidthPunctuationItem);
+  ExpectLabel(fullHalf, L"半");
+  ExpectSettingsLine("HalfWidthPunctuationEnabled=1");
+  editor.Type("<");
+  editor.Expect(L",");
+  settings.SelectMenuItem(kToggleHalfWidthPunctuationItem);
+  ExpectLabel(fullHalf, L"全");
+  ExpectSettingsLine("HalfWidthPunctuationEnabled=0");
+}
+
+constexpr const char* kKeptSettings[] = {"; kept by the language bar",
+                                         "UnknownKey=kept", "BeepOnError=0"};
+
+void KeepsOtherSettingsFromLanguageBar(Editor&) {
+  LanguageBarButton settings(kSettingsButton);
+  LanguageBarButton switchLanguage(kSwitchLanguageButton);
+  ExpectLabel(switchLanguage, L"中");
+  settings.SelectMenuItem(kToggleChineseConversionItem);
+  ExpectLabel(switchLanguage, L"簡");
+  ExpectSettingsLine("ChineseConversionEnabled=1");
+  for (const char* line : kKeptSettings) ExpectSettingsLine(line);
+}
+
+void ShowsChangeOfAnotherProgramInLanguageBar(Editor&) {
+  LanguageBarButton fullHalf(kFullHalfButton);
+  ExpectLabel(fullHalf, L"全");
+  ToggleHalfWidthPunctuationAsAnotherProgram();
+  ExpectLabel(fullHalf, L"半", std::chrono::seconds(2));
+}
+
+std::vector<Typing> LanguageBarScenarios() {
+  static const std::string keptSettings = [] {
+    std::string lines;
+    for (const char* line : kKeptSettings) lines += std::string(line) + "\n";
+    return lines;
+  }();
+  return {
+      {"half-width punctuation", TogglesHalfWidthPunctuationFromLanguageBar},
+      {"keeps other settings", KeepsOtherSettingsFromLanguageBar,
+       keptSettings.c_str()},
+      {"two programs", ShowsChangeOfAnotherProgramInLanguageBar},
+  };
+}
+
 void TypeInProgram(Editor& editor) {
   editor.Focus();
   editor.Type("su3cl3");
@@ -338,6 +415,9 @@ std::vector<Scenario> AllScenarios() {
   std::vector<Scenario> scenarios;
   for (const ControlClass& control : kControls) {
     AddControlScenarios(scenarios, control);
+  }
+  for (const Typing& typing : LanguageBarScenarios()) {
+    AddEditorScenario(scenarios, "[language bar] ", L"EDIT", typing);
   }
   AddNotepadScenario(scenarios, "[Notepad] choose and commit", L"System32");
   if (const std::wstring browser = BrowserPath(); !browser.empty()) {
