@@ -39,8 +39,8 @@
 #include <string>
 
 #include "CandidateWindow.h"
-#include "CompositionOwner.h"
 #include "CandidateWindowColors.h"
+#include "CompositionOwner.h"
 #include "InputController.h"
 #include "InputMacro.h"
 #include "KeyHandler.h"
