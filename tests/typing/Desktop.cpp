@@ -100,6 +100,13 @@ void BringToForeground(HWND window) {
       "the window did not come to the foreground");
 }
 
+void EndCompositionAsHost(HWND window) {
+  const HIMC context = ImmGetContext(window);
+  if (!context) throw Failure("the edit control has no input context");
+  ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_COMPLETE, 0);
+  ImmReleaseContext(window, context);
+}
+
 HWND OpenHomeWindow() {
   ImmDisableIME(GetCurrentThreadId());
   const HWND home =

@@ -29,6 +29,10 @@ void SetClipboardText(const std::wstring& text);
 
 void BringToForeground(HWND window);
 
+// Ends what is being composed in a window of this thread without moving the
+// focus, as a host does on a click in the same edit control.
+void EndCompositionAsHost(HWND window);
+
 // A window to hold the foreground between scenarios. Another program that lost
 // it would reset the server, which all programs share, while the next scenario
 // types. The calling thread gets no text service, so it never resets the

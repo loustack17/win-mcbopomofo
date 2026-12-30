@@ -25,6 +25,9 @@
 #include <msctf.h>
 #include <windows.h>
 
+#include <optional>
+#include <string>
+
 #include "Ipc.h"
 #include "ShiftKeyState.h"
 #include "TsfUiElement.h"
@@ -104,6 +107,9 @@ class McBopomofoTIP : public ITfTextInputProcessorEx,
   void updateProcessDisabledState_();
   bool isProcessDisabled_() const { return processDisabled_; }
   void resetServerState_();
+  std::optional<McBopomofo::IPC::StateUpdatePayload> requestServerReset_();
+  void closeStateUi_(ITfContext* context, TfEditCookie ec,
+                     McBopomofo::IPC::StateUpdatePayload state);
   ITfContext* compositionContext_() const;
   bool shouldToggleOpenCloseWithShift_() const;
   bool handleStandaloneShiftKeyDown_(WPARAM wParam,
