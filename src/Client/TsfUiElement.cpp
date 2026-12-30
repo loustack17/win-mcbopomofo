@@ -238,6 +238,7 @@ STDMETHODIMP CCandidateListUIElement::SetSelection(UINT uIndex) {
   McBopomofo::IPC::NamedPipeClient pipe(McBopomofo::IPC::PIPE_NAME);
   McBopomofo::IPC::SelectCandidatePayload payload;
   payload.index = static_cast<int>(uIndex);
+  payload.clientId = pTIP_->GetServerClientId();
 
   std::string request = McBopomofo::IPC::SerializeSelectCandidate(payload);
   std::string response;

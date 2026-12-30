@@ -120,18 +120,7 @@ bool KeyHandler::handle(Key key, McBopomofo::InputState* state,
                         StateCallback stateCallback,
                         ErrorCallback errorCallback) {
   if (key.ascii == '\\' && key.ctrlPressed) {
-    auto seq = std::make_unique<InputStates::StateSequence>();
-    seq->push_back(std::make_unique<InputStates::Empty>());
-    seq->push_back(std::make_unique<InputStates::SelectingFeature>(
-        [this](std::string input) {
-          auto* lm = dynamic_cast<McBopomofoLM*>(this->lm_.get());
-          if (lm != nullptr) {
-            return lm->convertMacro(input);
-          }
-          return input;
-        }));
-    stateCallback(std::move(seq));
-    reset();
+    commitAndSelectFeature(stateCallback);
     return true;
   }
 
@@ -673,6 +662,21 @@ void KeyHandler::dictionaryServiceSelected(std::string phrase, size_t index,
   }
 }
 
+void KeyHandler::commitAndSelectFeature(const StateCallback& stateCallback) {
+  auto seq = std::make_unique<InputStates::StateSequence>();
+  seq->push_back(std::make_unique<InputStates::Empty>());
+  seq->push_back(std::make_unique<InputStates::SelectingFeature>(
+      [this](std::string input) {
+        auto* lm = dynamic_cast<McBopomofoLM*>(this->lm_.get());
+        if (lm != nullptr) {
+          return lm->convertMacro(input);
+        }
+        return input;
+      }));
+  stateCallback(std::move(seq));
+  reset();
+}
+
 bool KeyHandler::candidatePanelPunctuationMaybeEntered(
     Key key, size_t originalCursor, StateCallback stateCallback) {
   if (key.ascii == 0) {
@@ -680,15 +684,8 @@ bool KeyHandler::candidatePanelPunctuationMaybeEntered(
   }
 
   if (key.ascii == '`') {
-    auto newState = std::make_unique<InputStates::SelectingFeature>(
-        [this](std::string input) {
-          auto* lm = dynamic_cast<McBopomofoLM*>(this->lm_.get());
-          if (lm != nullptr) {
-            return lm->convertMacro(input);
-          }
-          return input;
-        });
-    stateCallback(std::move(newState));
+    candidatePanelPunctuationListCancelled(originalCursor, stateCallback);
+    commitAndSelectFeature(stateCallback);
     return true;
   }
 

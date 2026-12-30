@@ -752,6 +752,7 @@ bool InputController::handleCandidateKey_(
             boost ? localizedStrings_->boostPrompt()
                   : localizedStrings_->excludePrompt(),
             std::move(entries));
+        candidateIndex_ = 0;
         stateCallback(std::move(menu));
       }
     }
@@ -849,9 +850,24 @@ void InputController::moveCandidatePage_(bool forward) {
 
 void InputController::reset() {
   candidateIndex_ = -1;
+  discardPlaceholderText_();
   keyHandler_->reset();
   auto empty = std::make_unique<InputStates::Empty>();
   this->enterNewState_(std::move(currentState_), std::move(empty));
+}
+
+void InputController::discardPlaceholderText_() {
+  auto enterState = [this](std::unique_ptr<InputState> state) {
+    enterNewState_(std::move(currentState_), std::move(state));
+  };
+  auto* state = currentState_.get();
+  if (auto* list = dynamic_cast<InputStates::ChoosingPunctuationList*>(state)) {
+    keyHandler_->candidatePanelPunctuationListCancelled(list->originalCursor,
+                                                        enterState);
+  } else if (dynamic_cast<InputStates::NumberInput*>(state) != nullptr ||
+             dynamic_cast<InputStates::IcuTransformInput*>(state) != nullptr) {
+    enterState(std::make_unique<InputStates::EmptyIgnoringPrevious>());
+  }
 }
 
 void InputController::selectCandidate(int index) {

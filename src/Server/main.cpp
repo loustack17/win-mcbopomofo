@@ -40,6 +40,7 @@
 
 #include "CandidateWindow.h"
 #include "CandidateWindowColors.h"
+#include "CompositionOwner.h"
 #include "InputController.h"
 #include "InputMacro.h"
 #include "KeyHandler.h"
@@ -882,6 +883,24 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   FCITX_MCBOPOMOFO_INFO() << "Starting Named Pipe server at " << IPC::PIPE_NAME;
 
+  CompositionOwner owner(
+      ui.currentState,
+      {[&](const IPC::KeyEventPayload& key) {
+         return controller.handleKey(mapIpcKey(key));
+       },
+       [&](int index) { controller.selectCandidate(index); },
+       [&] { controller.reset(); }});
+
+  auto reply = [&](const CompositionOwner::Reply& answer) {
+    if (answer.updatesPopup) {
+      popupController.SetState(ui.currentState);
+      if (hwndTray) {
+        PostMessageW(hwndTray, WM_SERVER_UI_CHANGED, 0, 0);
+      }
+    }
+    return IPC::SerializeStateUpdate(answer.state);
+  };
+
   IPC::NamedPipeServer server(IPC::PIPE_NAME, [&](const std::string& req) {
     std::lock_guard<std::mutex> lock(reloadMutex);
 
@@ -893,9 +912,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       FCITX_MCBOPOMOFO_INFO()
           << "IPC Recv: VK=" << keyReq.vk << ", ASCII=" << keyReq.ascii
           << ", SHIFT=" << keyReq.shift << ", CTRL=" << keyReq.ctrl;
-      bool consumed = true;
-      consumed = controller.handleKey(mapIpcKey(keyReq));
-      ui.currentState.consumed = consumed;
+      const CompositionOwner::Reply answer = owner.press(keyReq);
       if (keyReq.hasCoords) {
         ServerPopupController::PopupLayout layout;
         layout.showCandidateWindow = !ui.currentState.candidates.empty();
@@ -907,24 +924,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         layout.anchorBottom = keyReq.anchorBottom;
         popupController.SetLayout(layout);
       }
-      popupController.SetState(ui.currentState);
-      if (hwndTray) {
-        PostMessageW(hwndTray, WM_SERVER_UI_CHANGED, 0, 0);
-      }
-      return IPC::SerializeStateUpdate(ui.currentState);
+      return reply(answer);
     }
 
     IPC::SelectCandidatePayload selReq;
     if (IPC::DeserializeSelectCandidate(req, selReq)) {
       FCITX_MCBOPOMOFO_INFO()
           << "IPC Recv: SELECT_CANDIDATE Index=" << selReq.index;
-      controller.selectCandidate(selReq.index);
-      ui.currentState.consumed = true;
-      popupController.SetState(ui.currentState);
-      if (hwndTray) {
-        PostMessageW(hwndTray, WM_SERVER_UI_CHANGED, 0, 0);
-      }
-      return IPC::SerializeStateUpdate(ui.currentState);
+      return reply(owner.select(selReq));
     }
 
     if (IPC::IsReloadSettingsCommand(req)) {
@@ -938,15 +945,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
       return IPC::SerializeStateUpdate(ui.currentState);
     }
 
-    if (IPC::IsResetCommand(req)) {
+    IPC::ResetPayload resetReq;
+    if (IPC::DeserializeReset(req, resetReq)) {
       FCITX_MCBOPOMOFO_INFO() << "IPC Recv: RESET";
-      controller.reset();
-      ui.currentState.consumed = true;
-      popupController.SetState(ui.currentState);
-      if (hwndTray) {
-        PostMessageW(hwndTray, WM_SERVER_UI_CHANGED, 0, 0);
-      }
-      return IPC::SerializeStateUpdate(ui.currentState);
+      return reply(owner.reset(resetReq));
     }
 
     if (IPC::IsOpenSettingsCommand(req)) {

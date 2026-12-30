@@ -28,6 +28,7 @@ Currently existing tests include:
 - `tests/PipeTest.cpp` - Validates named pipe connection and robust transfer logic.
 - `tests/test_candidate_window.cpp` - Tests the UI candidate window logic.
 - `src/Server/BopomofoBraille/tests/` - Braille syllable and converter tests, including whitespace and incomplete indicators.
+- `tests/typing/` - Types into real windows of an installed build in CI. It is not registered in CTest, and it deletes the user data of the input method.
 
 Manual diagnostic probes (`RegisterCategories.cpp`, `test_cocreate.cpp`,
 `test_ipc_client.cpp`, `test_pipe.cpp`, and `test_server.cpp`) are retained for

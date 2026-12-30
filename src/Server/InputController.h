@@ -98,6 +98,8 @@ class InputController {
  private:
   void enterNewState_(std::unique_ptr<InputState> previousState,
                       std::unique_ptr<InputState> newState);
+  // Drops the mode label or list symbol that a reset must not commit.
+  void discardPlaceholderText_();
   void handleError_() const;
   void notifyUI_();
   IPC::StateUpdatePayload buildStateUpdatePayload_() const;

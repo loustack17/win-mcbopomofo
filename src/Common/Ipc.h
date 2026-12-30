@@ -49,6 +49,8 @@ enum class CandidateSelectionStyle : int {
   kShiftReturn = 2,
 };
 
+// A client is one instance of the text service. Zero stands for every instance
+// of a version that sends no id.
 struct KeyEventPayload {
   unsigned int vk;
   unsigned int ascii;
@@ -60,10 +62,16 @@ struct KeyEventPayload {
   int anchorTop = 0;
   int anchorRight = 0;
   int anchorBottom = 0;
+  uint64_t clientId = 0;
 };
 
 struct SelectCandidatePayload {
   int index;
+  uint64_t clientId = 0;
+};
+
+struct ResetPayload {
+  uint64_t clientId = 0;
 };
 
 struct ClientSettingsPayload {
@@ -124,9 +132,9 @@ bool DeserializeSelectCandidate(const std::string& data,
                                 SelectCandidatePayload& payload);
 
 // Serialize a reset command
-std::string SerializeReset();
-// Check if it is a reset command
-bool IsResetCommand(const std::string& data);
+std::string SerializeReset(const ResetPayload& payload = {});
+// Deserialize a reset command
+bool DeserializeReset(const std::string& data, ResetPayload& payload);
 
 // Serialize a reload settings command
 std::string SerializeReloadSettings();
