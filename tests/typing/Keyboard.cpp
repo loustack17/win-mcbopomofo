@@ -81,6 +81,33 @@ void Hold(WORD key, bool down) {
   Require([=] { return IsDown(key) == down; }, "a modifier did not arrive");
 }
 
+// Leaves no modifier down, which would garble every later key, when typing
+// fails.
+class HeldModifiers {
+ public:
+  HeldModifiers() = default;
+  ~HeldModifiers() {
+    for (const WORD key : keys_) {
+      INPUT release = KeyInput(key, true);
+      SendInput(1, &release, sizeof(INPUT));
+    }
+  }
+  HeldModifiers(const HeldModifiers&) = delete;
+  HeldModifiers& operator=(const HeldModifiers&) = delete;
+
+  void Press(WORD key) {
+    keys_.push_back(key);
+    Hold(key, true);
+  }
+  void Release() {
+    for (const WORD key : keys_) Hold(key, false);
+    keys_.clear();
+  }
+
+ private:
+  std::vector<WORD> keys_;
+};
+
 // The toggle bit of a key flips each time the thread receives a press of it.
 void Tap(WORD key) {
   const SHORT before = GetKeyState(key) & 1;
@@ -117,10 +144,10 @@ std::vector<Keystroke> Keystrokes(std::string_view script) {
 
 void TypeInOwnWindow(std::string_view script) {
   for (const Keystroke& stroke : Keystrokes(script)) {
-    const std::vector<WORD> modifiers = Modifiers(stroke);
-    for (const WORD modifier : modifiers) Hold(modifier, true);
+    HeldModifiers held;
+    for (const WORD modifier : Modifiers(stroke)) held.Press(modifier);
     Tap(stroke.key);
-    for (const WORD modifier : modifiers) Hold(modifier, false);
+    held.Release();
   }
 }
 
